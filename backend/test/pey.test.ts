@@ -173,6 +173,77 @@ describe("integración Pey (contrato documentado)", () => {
     expect(res.statusCode).toBe(403);
   });
 
+  it("la app no puede marcar un cobro como pagado", async () => {
+    const forged = await t.app.inject({
+      method: "POST",
+      url: "/v1/charges",
+      headers: auth(token),
+      payload: { amountCents: 1000, concept: "x", status: "SUCCEEDED", paidAt: new Date().toISOString() },
+    });
+    expect(forged.statusCode).toBe(400);
+    const charge = await newCharge(1200);
+    for (const method of ["PUT", "PATCH"] as const) {
+      const res = await t.app.inject({ method, url: `/v1/charges/${charge.id}`, headers: auth(token), payload: { status: "SUCCEEDED" } });
+      expect(res.statusCode).toBe(404);
+    }
+    const detail = (await t.app.inject({ method: "GET", url: `/v1/charges/${charge.id}`, headers: auth(token) })).json();
+    expect(detail.status).toBe("PENDING");
+  });
+
+  it("bitácora: cobro creado por el usuario y pago registrado por Pey", async () => {
+    const charge = await newCharge(4200, "Bitácora");
+    await t.app.inject({ method: "POST", url: "/v1/webhooks/pey", ...signed(paymentEvent(charge.providerQrId, "TX-AUDIT", 42)) });
+    const audit = (await t.app.inject({ method: "GET", url: `/v1/charges/${charge.id}/audit`, headers: auth(token) })).json();
+    const actions = audit.items.map((a: { action: string; actorType: string }) => `${a.action}:${a.actorType}`);
+    expect(actions).toEqual(["payment.recorded:provider", "charge.created:user"]);
+    expect(audit.items[0].details).toMatchObject({ providerTransactionId: "TX-AUDIT", amountCents: 4200, previousStatus: "PENDING" });
+  });
+
+  it("registra los webhooks rechazados sin guardar el cuerpo", async () => {
+    const forged = signed(paymentEvent("IDC-X", "TX-EVIL", 1), "msg_evil_1", new Webhook(`whsec_${Buffer.from("clave-falsa-0000000000").toString("base64")}`));
+    await t.app.inject({ method: "POST", url: "/v1/webhooks/pey", ...forged });
+    const rows = await t.db.query<{ action: string; entity_id: string; details: unknown }>(
+      "SELECT action, entity_id, details FROM audit_log WHERE entity_id = 'msg_evil_1'",
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.action).toBe("webhook.rejected");
+    expect(JSON.stringify(rows[0]!.details)).not.toContain("TX-EVIL");
+  });
+
+  it("un QR pagado dos veces: el segundo pago queda marcado para revisión", async () => {
+    const charge = await newCharge(2500);
+    await t.app.inject({ method: "POST", url: "/v1/webhooks/pey", ...signed(paymentEvent(charge.providerQrId, "TX-TWICE-1", 25)) });
+    await t.app.inject({ method: "POST", url: "/v1/webhooks/pey", ...signed(paymentEvent(charge.providerQrId, "TX-TWICE-2", 25)) });
+    const detail = (await t.app.inject({ method: "GET", url: `/v1/charges/${charge.id}`, headers: auth(token) })).json();
+    expect(detail.status).toBe("SUCCEEDED");
+    expect(detail.payments).toHaveLength(2);
+    expect(detail.payments[1].flags).toContain("extra_payment");
+  });
+
+  it("eventos de otros tipos se registran y se ignoran", async () => {
+    const res = await t.app.inject({
+      method: "POST",
+      url: "/v1/webhooks/pey",
+      ...signed({ type: "bank.account.updated", apiKeyId: "01KEY" }, "msg_bank_1"),
+    });
+    expect(res.statusCode).toBe(200);
+    const [row] = await t.db.query<{ event_type: string; processed_at: Date | null }>(
+      "SELECT event_type, processed_at FROM webhook_events WHERE event_id = 'msg_bank_1'",
+    );
+    expect(row).toMatchObject({ event_type: "bank.account.updated" });
+    expect(row!.processed_at).not.toBeNull();
+  });
+
+  it("las estadísticas solo suben con el webhook verificado", async () => {
+    const before = (await t.app.inject({ method: "GET", url: "/v1/stats/overview", headers: auth(token) })).json().today.totalCents;
+    const charge = await newCharge(7700);
+    const mid = (await t.app.inject({ method: "GET", url: "/v1/stats/overview", headers: auth(token) })).json().today.totalCents;
+    expect(mid).toBe(before);
+    await t.app.inject({ method: "POST", url: "/v1/webhooks/pey", ...signed(paymentEvent(charge.providerQrId, "TX-STATS", 77)) });
+    const after = (await t.app.inject({ method: "GET", url: "/v1/stats/overview", headers: auth(token) })).json().today.totalCents;
+    expect(after - before).toBe(7700);
+  });
+
   it("traduce errores de Pey sin filtrar la API key", async () => {
     const bad = new PeyProvider("sk_wrong", "https://api.pey.mx", pey.fetch);
     await expect(

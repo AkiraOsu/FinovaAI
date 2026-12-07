@@ -3,14 +3,18 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Env } from "./config/env.js";
 import type { Db } from "./db/db.js";
 import { AssistantService } from "./modules/assistant/assistant.service.js";
+import { AuditService } from "./modules/audit/audit.service.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { TokenSigner } from "./modules/auth/crypto.js";
 import { BusinessService } from "./modules/business/business.service.js";
 import { ChargesService } from "./modules/charges/charges.service.js";
+import { GoalsService } from "./modules/goals/goals.service.js";
+import { BusinessPulseService } from "./modules/insights/business-pulse.service.js";
 import { SimulationService } from "./modules/charges/simulation.service.js";
 import { PeyProvider } from "./modules/payments/pey.provider.js";
 import type { PaymentProvider } from "./modules/payments/provider.js";
 import { SimulatedProvider } from "./modules/payments/simulated.provider.js";
+import { SmartFlowService } from "./modules/smartflow/smartflow.service.js";
 import { StatsService } from "./modules/stats/stats.service.js";
 import { PeyWebhookService } from "./modules/webhooks/pey-webhook.service.js";
 
@@ -25,6 +29,10 @@ export interface Container {
   /** Solo existe en modo SIMULACIÓN. */
   simulation: SimulationService | null;
   stats: StatsService;
+  audit: AuditService;
+  goals: GoalsService;
+  pulse: BusinessPulseService;
+  smartflow: SmartFlowService;
   assistant: AssistantService;
 }
 
@@ -45,9 +53,13 @@ export function buildContainer(env: Env, db: Db, log?: FastifyBaseLogger, o: Con
     : env.PEY_WEBHOOK_SECRET!;
 
   const signer = new TokenSigner(env.JWT_SECRET);
-  const charges = new ChargesService(db, provider, env.CHARGE_EXPIRATION_SECONDS);
-  const webhook = new PeyWebhookService(db, charges, webhookSecret, provider.name);
+  const audit = new AuditService(db);
+  const charges = new ChargesService(db, provider, env.CHARGE_EXPIRATION_SECONDS, audit);
+  const webhook = new PeyWebhookService(db, charges, webhookSecret, provider.name, audit);
   const stats = new StatsService(db, o.now);
+  const goals = new GoalsService(db, stats, audit);
+  const pulse = new BusinessPulseService(stats, goals);
+  const smartflow = new SmartFlowService(audit);
   return {
     env,
     db,
@@ -58,7 +70,11 @@ export function buildContainer(env: Env, db: Db, log?: FastifyBaseLogger, o: Con
     webhook,
     simulation: provider.isSimulated ? new SimulationService(charges, webhook) : null,
     stats,
-    assistant: new AssistantService(stats, charges, {
+    audit,
+    goals,
+    pulse,
+    smartflow,
+    assistant: new AssistantService(stats, charges, pulse, goals, smartflow, {
       model: env.ASSISTANT_MODEL,
       effort: env.ASSISTANT_EFFORT,
       apiKey: env.ANTHROPIC_API_KEY,

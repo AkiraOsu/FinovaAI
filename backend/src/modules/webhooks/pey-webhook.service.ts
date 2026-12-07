@@ -2,6 +2,7 @@ import { Webhook, WebhookVerificationError } from "standardwebhooks";
 import type { Db } from "../../db/db.js";
 import { AppError, Errors } from "../../lib/errors.js";
 import { toCents } from "../../lib/money.js";
+import type { AuditService } from "../audit/audit.service.js";
 import type { ChargesService } from "../charges/charges.service.js";
 
 /**
@@ -32,6 +33,7 @@ export class PeyWebhookService {
     secret: string,
     /** "pey" para el webhook real, "simulated" para el que genera el modo SIMULACIÓN. */
     private readonly providerName: "pey" | "simulated",
+    private readonly audit: AuditService,
   ) {
     this.verifier = new Webhook(secret);
   }
@@ -52,7 +54,18 @@ export class PeyWebhookService {
       // Verifica firma HMAC y que el timestamp no tenga más de 5 minutos (protección contra repetición).
       event = this.verifier.verify(rawBody, h) as PeyQrPaymentEvent;
     } catch (err) {
-      if (err instanceof WebhookVerificationError) throw new AppError(401, "INVALID_SIGNATURE", "Firma de webhook inválida");
+      if (err instanceof WebhookVerificationError) {
+        // Se registra el intento sin guardar el cuerpo: puede venir de cualquiera.
+        await this.audit.record({
+          businessId: null,
+          actor: { type: "system", id: "webhook-verifier" },
+          action: "webhook.rejected",
+          entityType: "webhook",
+          entityId: h["webhook-id"].slice(0, 100) || null,
+          details: { provider: this.providerName, reason: err.message.slice(0, 200) },
+        });
+        throw new AppError(401, "INVALID_SIGNATURE", "Firma de webhook inválida");
+      }
       throw err;
     }
 

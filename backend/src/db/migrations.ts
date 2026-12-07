@@ -100,6 +100,44 @@ CREATE TABLE webhook_events (
 );
 `,
   },
+  {
+    id: "002_audit_goals_smartflow",
+    sql: `
+-- Origen del cobro: el comerciante lo capturó (manual) o confirmó una propuesta de SmartFlow.
+ALTER TABLE charges ADD COLUMN source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'smartflow'));
+ALTER TABLE charges ADD COLUMN created_by uuid REFERENCES users(id) ON DELETE SET NULL;
+
+-- Bitácora de auditoría. Solo se insertan filas; la regla impide modificarlas.
+CREATE TABLE audit_log (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id uuid REFERENCES businesses(id) ON DELETE CASCADE,
+  actor_type  text NOT NULL CHECK (actor_type IN ('user', 'provider', 'system')),
+  actor_id    text,
+  action      text NOT NULL,
+  entity_type text NOT NULL,
+  entity_id   text,
+  details     jsonb NOT NULL DEFAULT '{}',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX audit_log_business_created_idx ON audit_log (business_id, created_at DESC);
+CREATE INDEX audit_log_entity_idx ON audit_log (entity_type, entity_id);
+CREATE RULE audit_log_no_update AS ON UPDATE TO audit_log DO INSTEAD NOTHING;
+
+-- Metas de ventas por periodo (día, semana lunes a domingo, mes), en fechas de la Ciudad de México.
+CREATE TABLE sales_goals (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id  uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  period       text NOT NULL CHECK (period IN ('day', 'week', 'month')),
+  starts_on    date NOT NULL,
+  ends_on      date NOT NULL,
+  target_cents bigint NOT NULL CHECK (target_cents > 0),
+  created_by   uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (business_id, period, starts_on)
+);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {

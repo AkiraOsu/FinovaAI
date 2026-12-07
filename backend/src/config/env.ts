@@ -33,6 +33,14 @@ const EnvSchema = z
       if (!env.PEY_WEBHOOK_SECRET)
         ctx.addIssue({ code: "custom", path: ["PEY_WEBHOOK_SECRET"], message: "Requerido con PAYMENTS_MODE=pey" });
     }
+    if (env.NODE_ENV === "production" && env.PAYMENTS_MODE === "pey") {
+      if (!env.PUBLIC_BASE_URL.startsWith("https://")) {
+        ctx.addIssue({ code: "custom", path: ["PUBLIC_BASE_URL"], message: "Pey necesita una URL pública con HTTPS para el webhook" });
+      }
+      if (!env.DATABASE_URL) {
+        ctx.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "Los cobros reales necesitan PostgreSQL (por ejemplo Supabase)" });
+      }
+    }
     if (env.NODE_ENV === "production" && env.JWT_SECRET.startsWith("cambia-este")) {
       ctx.addIssue({ code: "custom", path: ["JWT_SECRET"], message: "Usa un secreto propio en producción" });
     }

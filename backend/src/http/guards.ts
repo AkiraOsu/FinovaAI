@@ -27,3 +27,10 @@ export async function requireBusiness(c: Container, req: FastifyRequest): Promis
   const business = await c.business.requireByOwner(userId);
   return business.id;
 }
+
+/** Igual que requireBusiness, y además devuelve el usuario para la bitácora de auditoría. */
+export async function requireBusinessContext(c: Container, req: FastifyRequest): Promise<{ businessId: string; userId: string }> {
+  const userId = await requireUser(c, req);
+  const business = await c.business.requireByOwner(userId);
+  return { businessId: business.id, userId };
+}

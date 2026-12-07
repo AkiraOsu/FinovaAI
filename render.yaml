@@ -1,0 +1,30 @@
+# Blueprint de Render para el backend (https://render.com/docs/blueprint-spec).
+# Los valores con sync: false se capturan en el panel de Render; nunca se guardan en el repositorio.
+services:
+  - type: web
+    name: finova-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PAYMENTS_MODE
+        value: pey
+      - key: PUBLIC_BASE_URL
+        sync: false # https://<tu-servicio>.onrender.com
+      - key: DATABASE_URL
+        sync: false # cadena de conexión de Supabase o PostgreSQL
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false # URL de la demo web, si la publicas
+      - key: PEY_API_KEY
+        sync: false
+      - key: PEY_WEBHOOK_SECRET
+        sync: false
+      - key: CHARGE_EXPIRATION_SECONDS
+        value: "600"
+      - key: ANTHROPIC_API_KEY
+        sync: false

@@ -2,6 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { FastifyBaseLogger } from "fastify";
 import { formatMxn } from "../../lib/money.js";
 import type { ChargesService } from "../charges/charges.service.js";
+import type { GoalsService } from "../goals/goals.service.js";
+import type { BusinessPulseService } from "../insights/business-pulse.service.js";
+import type { Proposal, SmartFlowService } from "../smartflow/smartflow.service.js";
 import { type PeriodKey, type StatsService, PERIOD_LABELS } from "../stats/stats.service.js";
 import { type ChartSpec, buildAssistantTools, buildChart } from "./assistant.tools.js";
 
@@ -13,6 +16,8 @@ export interface ChatTurn {
 export interface AssistantReply {
   text: string;
   charts: ChartSpec[];
+  /** Propuestas de SmartFlow (cobro o meta) que el comerciante debe confirmar en la app. */
+  proposals: Proposal[];
   /** "claude": respuesta del modelo. "rules": asistente básico sin IA (no hay credenciales de Claude). */
   source: "claude" | "rules";
   hasData: boolean;
@@ -28,7 +33,14 @@ Reglas de datos:
 - Si la pregunta pide datos que FINOVA no guarda (inventario, gastos, costos, clientes, productos), explica que ese dato no está registrado.
 - Si algún resultado trae simulatedCount mayor que 0, aclara que incluye cobros de SIMULACIÓN que no son dinero real.
 - Cuando una comparación o tendencia se entienda mejor con una gráfica, llama a show_chart.
+- Para "cómo va mi negocio", tendencias, recomendaciones o metas, usa get_business_pulse y get_goals. Cada recomendación debe citar sus números. Si needsMoreData explica que faltan datos, dilo.
+- Las metas se miden SOLO con pagos confirmados. Los cobros pendientes no son ingresos: menciónalos aparte.
 - No das asesoría de inversión, crédito ni impuestos; sugiere consultar a un profesional.
+
+SmartFlow (cobros y metas por instrucción):
+- Si el comerciante pide cobrar ("cobra 185 por dos cafés"), llama a propose_charge. Si pide una meta ("quiero vender 5 mil esta semana"), llama a propose_goal.
+- Nunca digas que el cobro ya se generó o que la meta ya se guardó: aparece una tarjeta y el comerciante debe confirmar.
+- Si falta el monto o algún precio, pregúntalo. Nunca supongas precios.
 La fecha y hora se manejan en la zona horaria de la Ciudad de México.`;
 
 export class AssistantService {
@@ -37,6 +49,9 @@ export class AssistantService {
   constructor(
     private readonly stats: StatsService,
     private readonly charges: ChargesService,
+    private readonly pulse: BusinessPulseService,
+    private readonly goals: GoalsService,
+    private readonly smartflow: SmartFlowService,
     private readonly opts: {
       model: string;
       effort: "low" | "medium" | "high" | "xhigh" | "max";
@@ -55,9 +70,19 @@ export class AssistantService {
 
   async ask(businessId: string, history: ChatTurn[], question: string): Promise<AssistantReply> {
     const hasData = await this.stats.hasAnyPayment(businessId);
-    if (this.opts.enabled === false) return this.rules(businessId, question, hasData);
+
+    // SmartFlow por reglas primero: una orden clara ("cobra 185 por dos cafés") no necesita al modelo.
+    const flow = await this.smartflow.interpret(businessId, question);
+    if (flow.status === "proposal") {
+      return { text: flow.message, charts: [], proposals: [flow.proposal], source: "rules", hasData };
+    }
+    if (this.opts.enabled === false) {
+      if (flow.status === "needs_info") return { text: flow.message, charts: [], proposals: [], source: "rules", hasData };
+      return this.rules(businessId, question, hasData);
+    }
 
     const charts: ChartSpec[] = [];
+    const proposals: Proposal[] = [];
     try {
       const runner = this.getClient().beta.messages.toolRunner({
         model: this.opts.model,
@@ -69,13 +94,23 @@ export class AssistantService {
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         system: SYSTEM_PROMPT,
-        tools: buildAssistantTools({ businessId, stats: this.stats, charges: this.charges, charts }),
+        tools: buildAssistantTools({
+          businessId,
+          stats: this.stats,
+          charges: this.charges,
+          pulse: this.pulse,
+          goals: this.goals,
+          smartflow: this.smartflow,
+          message: question,
+          charts,
+          proposals,
+        }),
         messages: [...history.slice(-10), { role: "user", content: question }],
       });
       const final = await runner.runUntilDone();
 
       if (final.stop_reason === "refusal") {
-        return { text: "No puedo ayudarte con esa pregunta. Pregúntame sobre las ventas de tu negocio.", charts: [], source: "claude", hasData };
+        return { text: "No puedo ayudarte con esa pregunta. Pregúntame sobre las ventas de tu negocio.", charts: [], proposals: [], source: "claude", hasData };
       }
       const text = final.content
         .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
@@ -83,9 +118,9 @@ export class AssistantService {
         .join("\n")
         .trim();
       if (final.stop_reason === "max_tokens" && !text) {
-        return { text: "La respuesta quedó incompleta. Intenta con una pregunta más corta.", charts, source: "claude", hasData };
+        return { text: "La respuesta quedó incompleta. Intenta con una pregunta más corta.", charts, proposals, source: "claude", hasData };
       }
-      return { text: text || "No encontré una respuesta. Intenta preguntarlo de otra forma.", charts, source: "claude", hasData };
+      return { text: text || "No encontré una respuesta. Intenta preguntarlo de otra forma.", charts, proposals, source: "claude", hasData };
     } catch (err) {
       if (err instanceof Anthropic.CredentialsError || err instanceof Anthropic.AuthenticationError) {
         this.opts.log?.warn("Asistente: sin credenciales de Claude, se usa el asistente básico");
@@ -104,7 +139,25 @@ export class AssistantService {
    * Se usa cuando el backend no tiene credenciales de Claude o la API no responde.
    */
   async rules(businessId: string, question: string, hasData: boolean): Promise<AssistantReply> {
-    const base = { source: "rules" as const, hasData };
+    const base = { source: "rules" as const, hasData, proposals: [] as Proposal[] };
+    const q = normalize(question);
+    if (/(meta|objetivo)/.test(q)) {
+      const goals = await this.goals.current(businessId);
+      if (!goals.length) {
+        return { ...base, charts: [], text: "No tienes metas activas. Escribe, por ejemplo, \"Quiero vender $5,000 esta semana\"." };
+      }
+      const lines = goals.map(
+        (g) =>
+          `Meta de ${g.label}: llevas ${formatMxn(g.collectedCents)} de ${formatMxn(g.targetCents)} (${g.progressPct}%). ${g.recommendations[0] ?? ""}`.trim(),
+      );
+      return { ...base, charts: [], text: lines.join("\n") };
+    }
+    if (/(como va|como voy|como vamos|pulso|resumen|recomend|consejo|insight|que hago|tendencia)/.test(q)) {
+      const p = await this.pulse.pulse(businessId);
+      const tips = p.insights.slice(0, 3).map((i) => `• ${i.text}`);
+      const missing = tips.length ? [] : p.needsMoreData.slice(0, 1);
+      return { ...base, charts: [], text: [p.headline, ...tips, ...missing].join("\n") };
+    }
     if (!hasData) {
       return {
         ...base,
@@ -112,7 +165,6 @@ export class AssistantService {
         text: "Aún no tengo ventas registradas. Cuando cobres con FINOVA podré decirte cuánto vendes y cuándo.",
       };
     }
-    const q = normalize(question);
     const period = detectPeriod(q);
     const label = PERIOD_LABELS[period];
 

@@ -1,9 +1,11 @@
 import { randomInt, randomUUID } from "node:crypto";
 import type { Db, Queryable } from "../../db/db.js";
 import { Errors } from "../../lib/errors.js";
+import type { AuditService } from "../audit/audit.service.js";
 import type { PaymentProvider, ProviderPayment } from "../payments/provider.js";
 
 export type ChargeStatus = "PENDING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+export type ChargeSource = "manual" | "smartflow";
 
 export interface ChargeRow {
   id: string;
@@ -18,6 +20,8 @@ export interface ChargeRow {
   qr_string: string;
   num_ref: string;
   idempotency_key: string | null;
+  source: ChargeSource;
+  created_by: string | null;
   expires_at: Date | null;
   paid_at: Date | null;
   last_reconciled_at: Date | null;
@@ -48,6 +52,7 @@ export interface ChargeDto {
   qrString: string;
   reference: string;
   providerQrId: string | null;
+  source: ChargeSource;
   expiresAt: Date | null;
   paidAt: Date | null;
   createdAt: Date;
@@ -74,6 +79,7 @@ export const toChargeDto = (c: ChargeRow, payments?: PaymentRow[]): ChargeDto =>
   qrString: c.qr_string,
   reference: c.num_ref,
   providerQrId: c.provider_qr_id,
+  source: c.source,
   expiresAt: c.expires_at,
   paidAt: c.paid_at,
   createdAt: c.created_at,
@@ -105,6 +111,7 @@ export class ChargesService {
     private readonly db: Db,
     private readonly provider: PaymentProvider,
     private readonly expirationSeconds: number,
+    private readonly audit: AuditService,
   ) {}
 
   get providerName() {
@@ -115,7 +122,18 @@ export class ChargesService {
    * Crea el cobro y su QR CoDi. Idempotente por (negocio, Idempotency-Key):
    * si la app reintenta la misma solicitud, recibe el mismo cobro y no se genera un segundo QR.
    */
-  async create(businessId: string, input: { amountCents: number; concept: string; idempotencyKey?: string }) {
+  async create(
+    businessId: string,
+    input: {
+      amountCents: number;
+      concept: string;
+      idempotencyKey?: string;
+      userId?: string;
+      /** "smartflow" cuando el comerciante confirmó una propuesta del asistente. */
+      source?: ChargeSource;
+      proposalId?: string;
+    },
+  ) {
     if (input.idempotencyKey) {
       const existing = await this.findByIdempotencyKey(businessId, input.idempotencyKey);
       if (existing) return { charge: toChargeDto(existing), replayed: true };
@@ -134,9 +152,9 @@ export class ChargesService {
 
     const rows = await this.db.query<ChargeRow>(
       `INSERT INTO charges (id, business_id, amount_cents, concept, provider, is_simulated, provider_qr_id,
-                            qr_string, num_ref, idempotency_key, expires_at)
+                            qr_string, num_ref, idempotency_key, expires_at, source, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-               CASE WHEN $11::int > 0 THEN now() + make_interval(secs => $11::int) END)
+               CASE WHEN $11::int > 0 THEN now() + make_interval(secs => $11::int) END, $12, $13)
        ON CONFLICT (business_id, idempotency_key) DO NOTHING
        RETURNING *`,
       [
@@ -151,9 +169,29 @@ export class ChargesService {
         numRef,
         input.idempotencyKey ?? null,
         this.expirationSeconds,
+        input.source ?? "manual",
+        input.userId ?? null,
       ],
     );
-    if (rows[0]) return { charge: toChargeDto(rows[0]), replayed: false };
+    if (rows[0]) {
+      await this.audit.record({
+        businessId,
+        actor: input.userId ? { type: "user", id: input.userId } : { type: "system" },
+        action: "charge.created",
+        entityType: "charge",
+        entityId: chargeId,
+        details: {
+          amountCents: input.amountCents,
+          concept,
+          provider: this.provider.name,
+          providerQrId: qr.providerQrId,
+          isSimulated: this.provider.isSimulated,
+          source: input.source ?? "manual",
+          ...(input.proposalId ? { proposalId: input.proposalId } : {}),
+        },
+      });
+      return { charge: toChargeDto(rows[0]), replayed: false };
+    }
     // Otra solicitud con la misma llave ganó la carrera.
     const winner = await this.findByIdempotencyKey(businessId, input.idempotencyKey!);
     return { charge: toChargeDto(winner!), replayed: true };
@@ -166,11 +204,21 @@ export class ChargesService {
       await this.reconcile(charge);
       charge = await this.load(businessId, chargeId);
       if (charge.status === "PENDING" && charge.expires_at && new Date(charge.expires_at) < new Date()) {
-        await this.db.query(
+        const expired = await this.db.query<{ id: string }>(
           `UPDATE charges SET status = 'CANCELLED', status_reason = 'expired', updated_at = now()
-           WHERE id = $1 AND status = 'PENDING'`,
+           WHERE id = $1 AND status = 'PENDING' RETURNING id`,
           [charge.id],
         );
+        if (expired.length) {
+          await this.audit.record({
+            businessId,
+            actor: { type: "system", id: "expiration" },
+            action: "charge.expired",
+            entityType: "charge",
+            entityId: charge.id,
+            details: { expiresAt: charge.expires_at },
+          });
+        }
         charge = await this.load(businessId, chargeId);
       }
     }
@@ -185,15 +233,39 @@ export class ChargesService {
    * Cancela el cobro en FINOVA. Pey no documenta un endpoint para anular un QR:
    * si el cliente paga antes de que el QR expire, el pago se registra igualmente (marca `paid_after_cancel`).
    */
-  async cancel(businessId: string, chargeId: string): Promise<ChargeDto> {
+  async cancel(businessId: string, chargeId: string, userId?: string): Promise<ChargeDto> {
     const charge = await this.load(businessId, chargeId);
     if (charge.status !== "PENDING") throw Errors.conflict("CHARGE_NOT_PENDING", "Este cobro ya no está pendiente");
-    await this.db.query(
+    const updated = await this.db.query<{ id: string }>(
       `UPDATE charges SET status = 'CANCELLED', status_reason = 'cancelled_by_user', updated_at = now()
-       WHERE id = $1 AND status = 'PENDING'`,
+       WHERE id = $1 AND status = 'PENDING' RETURNING id`,
       [chargeId],
     );
+    if (updated.length) {
+      await this.audit.record({
+        businessId,
+        actor: userId ? { type: "user", id: userId } : { type: "system" },
+        action: "charge.cancelled",
+        entityType: "charge",
+        entityId: chargeId,
+        details: { amountCents: charge.amount_cents },
+      });
+    }
     return this.get(businessId, chargeId);
+  }
+
+  /** Conceptos que el negocio usó en los últimos 60 días, del más frecuente al menos frecuente. */
+  async recentConcepts(businessId: string, limit = 8): Promise<string[]> {
+    const rows = await this.db.query<{ concept: string }>(
+      `SELECT min(concept) AS concept
+       FROM charges
+       WHERE business_id = $1 AND concept <> '' AND created_at >= now() - interval '60 days'
+       GROUP BY lower(concept)
+       ORDER BY count(*) DESC, max(created_at) DESC
+       LIMIT $2`,
+      [businessId, limit],
+    );
+    return rows.map((r) => r.concept);
   }
 
   async list(businessId: string, f: ListChargesFilter): Promise<ChargeDto[]> {
@@ -264,6 +336,24 @@ export class ChargesService {
       ],
     );
     if (!inserted.length) return "duplicate";
+
+    await this.audit.record(
+      {
+        businessId: charge.business_id,
+        actor: { type: "provider", id: provider === "pey" ? "pey" : "simulated" },
+        action: "payment.recorded",
+        entityType: "charge",
+        entityId: charge.id,
+        details: {
+          paymentId: inserted[0]!.id,
+          providerTransactionId: payment.providerTransactionId,
+          amountCents: payment.amountCents,
+          flags,
+          previousStatus: charge.status,
+        },
+      },
+      q,
+    );
 
     if (charge.status !== "SUCCEEDED") {
       const paidEnough = payment.amountCents >= charge.amount_cents;

@@ -29,7 +29,7 @@ export const PERIOD_LABELS: Record<PeriodKey, string> = {
   this_year: "este año",
 };
 
-interface PaymentPoint {
+export interface PaymentPoint {
   amount_cents: number;
   paid_at: Date;
   concept: string;
@@ -49,7 +49,7 @@ export interface DayPoint {
   count: number;
 }
 
-const WEEKDAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+export const WEEKDAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 
 // ─── Utilidades de fechas en CDMX ───────────────────────────────────
 const partsFmt = new Intl.DateTimeFormat("en-CA", {
@@ -117,24 +117,24 @@ export class StatsService {
   ) {}
 
   /** Pagos del negocio en los últimos ~13 meses (volumen de una PyME; se agrega en memoria). */
-  private async payments(businessId: string): Promise<PaymentPoint[]> {
+  async payments(businessId: string): Promise<PaymentPoint[]> {
     return this.db.query<PaymentPoint>(
       `SELECT p.amount_cents, p.paid_at, c.concept, p.is_simulated
        FROM payments p JOIN charges c ON c.id = p.charge_id
-       WHERE p.business_id = $1 AND p.paid_at >= now() - interval '400 days'
+       WHERE p.business_id = $1 AND p.paid_at >= $2::timestamptz - interval '400 days'
        ORDER BY p.paid_at ASC`,
-      [businessId],
+      [businessId, this.now()],
     );
   }
 
-  private inRange(points: PaymentPoint[], range: { from: string; to: string }) {
+  inRange(points: PaymentPoint[], range: { from: string; to: string }) {
     return points.filter((p) => {
       const d = cdmxParts(new Date(p.paid_at)).date;
       return d >= range.from && d < range.to;
     });
   }
 
-  private totals(points: PaymentPoint[]): Totals {
+  totals(points: PaymentPoint[]): Totals {
     const totalCents = points.reduce((s, p) => s + p.amount_cents, 0);
     return {
       totalCents,
@@ -142,6 +142,11 @@ export class StatsService {
       averageTicketCents: points.length ? Math.round(totalCents / points.length) : 0,
       simulatedCount: points.filter((p) => p.is_simulated).length,
     };
+  }
+
+  /** Hora actual del servicio (inyectable en pruebas). */
+  clock(): Date {
+    return this.now();
   }
 
   async hasAnyPayment(businessId: string): Promise<boolean> {

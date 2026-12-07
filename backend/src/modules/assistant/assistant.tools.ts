@@ -1,6 +1,9 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { ChargesService } from "../charges/charges.service.js";
+import type { GoalsService } from "../goals/goals.service.js";
+import type { BusinessPulseService } from "../insights/business-pulse.service.js";
+import type { Proposal, SmartFlowService } from "../smartflow/smartflow.service.js";
 import { PERIOD_LABELS, type PeriodKey, type StatsService, periodRange } from "../stats/stats.service.js";
 
 export interface ChartSpec {
@@ -25,9 +28,15 @@ export function buildAssistantTools(ctx: {
   businessId: string;
   stats: StatsService;
   charges: ChargesService;
+  pulse: BusinessPulseService;
+  goals: GoalsService;
+  smartflow: SmartFlowService;
+  /** Mensaje original del comerciante: los montos de una propuesta deben aparecer aquí. */
+  message: string;
   charts: ChartSpec[];
+  proposals: Proposal[];
 }) {
-  const { businessId, stats, charges, charts } = ctx;
+  const { businessId, stats, charges, charts, pulse, goals, smartflow, message, proposals } = ctx;
 
   return [
     betaZodTool({
@@ -92,6 +101,56 @@ export function buildAssistantTools(ctx: {
             isSimulated: c.isSimulated,
           })),
         );
+      },
+    }),
+    betaZodTool({
+      name: "get_business_pulse",
+      description:
+        "Business Pulse: ventas de hoy contra el mismo día de la semana pasada, semana, mes, hora pico, horario tranquilo, mejor día, metas e insights ya calculados con evidencia. needsMoreData lista lo que no se puede afirmar por falta de datos.",
+      inputSchema: z.object({}),
+      run: async () => json(await pulse.pulse(businessId)),
+    }),
+    betaZodTool({
+      name: "get_goals",
+      description:
+        "Metas de ventas vigentes (día, semana, mes) con lo cobrado, lo pendiente (no cuenta), lo que falta, días restantes y recomendaciones.",
+      inputSchema: z.object({}),
+      run: async () => json(await goals.current(businessId)),
+    }),
+    betaZodTool({
+      name: "propose_charge",
+      description:
+        "Prepara una PROPUESTA de cobro CoDi para que el comerciante la confirme en la app. No genera el cobro. " +
+        "Usa solo precios y totales que el comerciante escribió. Si falta el monto o un precio, no llames esta herramienta: pregunta.",
+      inputSchema: z.object({
+        concept: z.string().max(60).describe("Concepto corto, máximo 40 caracteres"),
+        items: z
+          .array(z.object({ description: z.string().max(30), quantity: z.number().int().min(1).max(99), unitPriceMxn: z.number().positive() }))
+          .max(10)
+          .optional(),
+        totalMxn: z.number().positive().optional().describe("Total que el comerciante dijo, si lo dijo"),
+      }),
+      run: async (input) => {
+        if (proposals.length) return "Ya hay una propuesta en esta respuesta.";
+        const p = smartflow.fromModel(message, { kind: "charge", ...input });
+        if ("error" in p) return `No se creó la propuesta: ${p.error}`;
+        proposals.push(p);
+        await smartflow.logProposal(businessId, p, "claude");
+        return `Propuesta lista: ${p.summary} El comerciante debe confirmarla en la tarjeta; el cobro aún NO existe.`;
+      },
+    }),
+    betaZodTool({
+      name: "propose_goal",
+      description:
+        "Prepara una PROPUESTA de meta de ventas (day, week o month) para que el comerciante la confirme. Usa solo el monto que escribió.",
+      inputSchema: z.object({ period: z.enum(["day", "week", "month"]), targetMxn: z.number().positive() }),
+      run: async (input) => {
+        if (proposals.length) return "Ya hay una propuesta en esta respuesta.";
+        const p = smartflow.fromModel(message, { kind: "goal", ...input });
+        if ("error" in p) return `No se creó la propuesta: ${p.error}`;
+        proposals.push(p);
+        await smartflow.logProposal(businessId, p, "claude");
+        return `Propuesta lista: ${p.summary} La meta se guarda solo si el comerciante la confirma.`;
       },
     }),
     betaZodTool({
