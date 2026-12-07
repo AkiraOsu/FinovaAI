@@ -54,20 +54,23 @@ Requiere Flutter 3.50 o mayor.
 ```bash
 cd app
 flutter pub get
-flutter run -d chrome                                   # web, backend en localhost:8080
-flutter run -d emulator-5554                            # Android: usa 10.0.2.2:8080
-flutter run --dart-define=API_BASE_URL=https://api.tu-dominio.mx   # teléfono real
+flutter run -d chrome -t lib/main_development.dart               # web, backend en localhost:8080
+flutter run --flavor development -t lib/main_development.dart   # emulador Android: usa 10.0.2.2:8080
+flutter run --flavor production -t lib/main_production.dart \
+  --dart-define=API_BASE_URL=https://api.tu-dominio.mx          # teléfono real
 ```
+
+La app tiene tres sabores (`development`, `staging`, `production`) con nombre e identificador propios. Detalle en [app/README.md](app/README.md).
 
 Un teléfono físico no ve `localhost`. Usa la IP de tu computadora en la red local (`http://192.168.x.x:8080`) o el backend desplegado con HTTPS.
 
 ### iPhone
 
-Compilar para iOS requiere macOS con Xcode. Abre `app/ios/Runner.xcworkspace`, elige tu equipo de firma y ejecuta. GitHub Actions compila iOS sin firma en cada push para detectar errores.
+Compilar para iOS requiere macOS con Xcode. Corre `flutter pub get` en `app/`, abre `app/ios/Runner.xcworkspace`, elige el esquema `production` y tu equipo de firma, y ejecuta. GitHub Actions compila iOS sin firma en cada push para detectar errores.
 
 ### Android
 
-GitHub Actions genera un APK de depuración en cada push (pestaña Actions → artefacto `finova-android-debug`). Define el secreto `API_BASE_URL` del repositorio para que el APK apunte a tu backend.
+GitHub Actions genera un APK de depuración del sabor `production` en cada push (pestaña Actions → artefacto `finova-android-debug`). Define el secreto `API_BASE_URL` del repositorio para que el APK apunte a tu backend.
 
 ## Seguridad
 

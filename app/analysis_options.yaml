@@ -1,0 +1,13 @@
+include: package:very_good_analysis/analysis_options.yaml
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+linter:
+  rules:
+    public_member_api_docs: false
+    # Los tipos de providers autoDispose/family de Riverpod 3 viven en
+    # lib/src del paquete; declararlos obliga a importar código interno.
+    specify_nonobvious_property_types: false

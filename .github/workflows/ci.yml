@@ -60,11 +60,12 @@ jobs:
       - run: flutter pub get
       # Sin API_BASE_URL apunta al emulador (10.0.2.2:8080). Para un teléfono real
       # define el secreto API_BASE_URL del repositorio con la URL HTTPS del backend.
-      - run: flutter build apk --debug --dart-define=API_BASE_URL=${{ secrets.API_BASE_URL }}
+      - run: flutter build apk --debug --flavor production -t lib/main_production.dart --dart-define=API_BASE_URL=${{ secrets.API_BASE_URL }}
       - uses: actions/upload-artifact@v4
         with:
           name: finova-android-debug
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          path: app/build/app/outputs/flutter-apk/app-production-debug.apk
+          if-no-files-found: error
 
   ios:
     name: iOS (compilación sin firma)
@@ -80,4 +81,4 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign --dart-define=API_BASE_URL=${{ secrets.API_BASE_URL }}
+      - run: flutter build ios --release --no-codesign --flavor production -t lib/main_production.dart --dart-define=API_BASE_URL=${{ secrets.API_BASE_URL }}
