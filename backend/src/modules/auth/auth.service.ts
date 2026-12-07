@@ -1,0 +1,145 @@
+import type { Db } from "../../db/db.js";
+import { Errors } from "../../lib/errors.js";
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_TTL_DAYS,
+  TokenSigner,
+  hashPassword,
+  randomToken,
+  sha256,
+  verifyPassword,
+} from "./crypto.js";
+
+export interface UserRow {
+  id: string;
+  email: string;
+  full_name: string;
+  password_hash: string;
+  created_at: Date;
+}
+
+export interface Session {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: { id: string; email: string; fullName: string };
+}
+
+const RESET_TTL_MINUTES = 30;
+
+export class AuthService {
+  constructor(
+    private readonly db: Db,
+    private readonly signer: TokenSigner,
+  ) {}
+
+  async register(input: { email: string; password: string; fullName: string }): Promise<Session> {
+    const email = input.email.trim().toLowerCase();
+    const existing = await this.db.query("SELECT 1 FROM users WHERE email = $1", [email]);
+    if (existing.length) throw Errors.conflict("EMAIL_TAKEN", "Ya existe una cuenta con este correo");
+    const hash = await hashPassword(input.password);
+    const [user] = await this.db.query<UserRow>(
+      "INSERT INTO users (email, password_hash, full_name) VALUES ($1, $2, $3) RETURNING *",
+      [email, hash, input.fullName.trim()],
+    );
+    return this.issueSession(user!);
+  }
+
+  async login(emailRaw: string, password: string): Promise<Session> {
+    const email = emailRaw.trim().toLowerCase();
+    const [user] = await this.db.query<UserRow>("SELECT * FROM users WHERE email = $1", [email]);
+    // Mismo mensaje para correo inexistente o contraseña incorrecta (no revela cuentas existentes).
+    if (!user || !(await verifyPassword(password, user.password_hash))) {
+      throw Errors.unauthorized("Correo o contraseña incorrectos");
+    }
+    return this.issueSession(user);
+  }
+
+  /** Rota el refresh token: el anterior queda revocado y se emite uno nuevo. */
+  async refresh(refreshToken: string): Promise<Session> {
+    const hash = sha256(refreshToken);
+    const result = await this.db.tx(async (q): Promise<Session | "reused" | null> => {
+      const [row] = await q.query<{ id: string; user_id: string; expires_at: Date; revoked_at: Date | null }>(
+        "SELECT id, user_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE",
+        [hash],
+      );
+      if (!row) return null;
+      if (row.revoked_at) {
+        // Reutilización de un token revocado: posible robo. Se revocan todas las sesiones del usuario.
+        // Se devuelve un marcador (no se lanza error) para que la transacción confirme la revocación.
+        await q.query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [
+          row.user_id,
+        ]);
+        return "reused";
+      }
+      if (new Date(row.expires_at) < new Date()) return null;
+      await q.query("UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1", [row.id]);
+      const [user] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1", [row.user_id]);
+      if (!user) return null;
+      return this.issueSession(user, q);
+    });
+    if (!result || result === "reused") throw Errors.unauthorized();
+    return result;
+  }
+
+  async logout(refreshToken: string): Promise<void> {
+    await this.db.query("UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [
+      sha256(refreshToken),
+    ]);
+  }
+
+  /**
+   * Genera un token de recuperación. No hay proveedor de correo configurado todavía:
+   * el token se devuelve al llamador, que decide si exponerlo (solo en desarrollo).
+   */
+  async createPasswordReset(emailRaw: string): Promise<string | null> {
+    const [user] = await this.db.query<{ id: string }>("SELECT id FROM users WHERE email = $1", [
+      emailRaw.trim().toLowerCase(),
+    ]);
+    if (!user) return null;
+    const token = randomToken(24);
+    await this.db.query(
+      `INSERT INTO password_resets (user_id, token_hash, expires_at)
+       VALUES ($1, $2, now() + make_interval(mins => $3))`,
+      [user.id, sha256(token), RESET_TTL_MINUTES],
+    );
+    return token;
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    await this.db.tx(async (q) => {
+      const [row] = await q.query<{ id: string; user_id: string }>(
+        `SELECT id, user_id FROM password_resets
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() FOR UPDATE`,
+        [sha256(token)],
+      );
+      if (!row) throw Errors.badRequest("El enlace de recuperación no es válido o ya expiró");
+      await q.query("UPDATE users SET password_hash = $1 WHERE id = $2", [await hashPassword(newPassword), row.user_id]);
+      await q.query("UPDATE password_resets SET used_at = now() WHERE id = $1", [row.id]);
+      await q.query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [
+        row.user_id,
+      ]);
+    });
+  }
+
+  async getUser(userId: string) {
+    const [user] = await this.db.query<UserRow>("SELECT * FROM users WHERE id = $1", [userId]);
+    if (!user) throw Errors.unauthorized();
+    return { id: user.id, email: user.email, fullName: user.full_name };
+  }
+
+  private async issueSession(user: UserRow, q: { query: Db["query"] } = this.db): Promise<Session> {
+    const refreshToken = randomToken(32);
+    await q.query(
+      `INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
+       VALUES ($1, $2, now() + make_interval(days => $3))`,
+      [user.id, sha256(refreshToken), REFRESH_TOKEN_TTL_DAYS],
+    );
+    return {
+      accessToken: await this.signer.signAccess(user.id),
+      refreshToken,
+      expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+      user: { id: user.id, email: user.email, fullName: user.full_name },
+    };
+  }
+}
