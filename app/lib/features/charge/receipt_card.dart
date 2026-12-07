@@ -18,7 +18,7 @@ class ReceiptCard extends StatelessWidget {
     final payment = charge.payments.isEmpty ? null : charge.payments.first;
     final rows = <(String, String, bool)>[
       ('Concepto', charge.displayConcept, false),
-      ('Estado', charge.status.label, false),
+      ('Estado', charge.statusLabel, false),
       if (charge.reasonLabel != null) ('Detalle', charge.reasonLabel!, false),
       ('Referencia', charge.reference, false),
       ('Creado', formatDateTime(charge.createdAt), false),

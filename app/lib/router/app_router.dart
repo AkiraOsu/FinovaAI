@@ -9,6 +9,7 @@ import 'package:finova_ai/features/charge/amount_page.dart';
 import 'package:finova_ai/features/charge/charge_qr_page.dart';
 import 'package:finova_ai/features/charge/charge_success_page.dart';
 import 'package:finova_ai/features/dashboard/dashboard_page.dart';
+import 'package:finova_ai/features/goals/goals_page.dart';
 import 'package:finova_ai/features/history/charge_detail_page.dart';
 import 'package:finova_ai/features/history/history_page.dart';
 import 'package:finova_ai/features/profile/profile_page.dart';
@@ -31,6 +32,7 @@ abstract final class Routes {
   static const assistant = '/assistant';
   static const newCharge = '/charge/new';
   static const stats = '/stats';
+  static const goals = '/goals';
   static const profile = '/profile';
 
   static String chargeQr(String id) => '/charge/$id/qr';
@@ -137,6 +139,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, s) => ChargeSuccessPage(chargeId: s.pathParameters['id']!),
       ),
       GoRoute(path: Routes.stats, builder: (_, _) => const StatsPage()),
+      GoRoute(path: Routes.goals, builder: (_, _) => const GoalsPage()),
       GoRoute(path: Routes.profile, builder: (_, _) => const ProfilePage()),
     ],
   );

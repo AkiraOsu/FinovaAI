@@ -75,7 +75,7 @@ class _Success extends StatelessWidget {
               ? (charge.isSimulated
                     ? 'Pago simulado recibido'
                     : 'Pago recibido')
-              : charge.status.label,
+              : charge.statusLabel,
           textAlign: TextAlign.center,
           style: context.text.titleMedium?.copyWith(color: c.positive),
         ),

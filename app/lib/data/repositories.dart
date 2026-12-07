@@ -1,5 +1,6 @@
 import 'package:finova_ai/core/network/api_client.dart';
 import 'package:finova_ai/data/models.dart';
+import 'package:finova_ai/data/smart_models.dart';
 import 'package:flutter/foundation.dart';
 
 /// Autenticación, perfil y negocio.
@@ -127,13 +128,26 @@ class ChargesRepository {
     required int amountCents,
     required String concept,
     required String idempotencyKey,
+    String? proposalId,
   }) async => Charge.fromJson(
     await _api.post(
       '/v1/charges',
-      body: {'amountCents': amountCents, 'concept': concept},
+      body: {
+        'amountCents': amountCents,
+        'concept': concept,
+        if (proposalId != null) ...{
+          'source': 'smartflow',
+          'proposalId': proposalId,
+        },
+      },
       headers: {'Idempotency-Key': idempotencyKey},
     ),
   );
+
+  /// Conceptos usados recientemente, del más frecuente al menos frecuente.
+  Future<List<String>> recentConcepts() async =>
+      ((await _api.get('/v1/charges/concepts'))['items'] as List? ?? const [])
+          .cast<String>();
 
   Future<Charge> get(String id) async =>
       Charge.fromJson(await _api.get('/v1/charges/$id'));
@@ -183,6 +197,15 @@ class InsightsRepository {
     await _api.get('/v1/stats/report', query: {'range': range}),
   );
 
+  Future<Pulse> pulse() async =>
+      Pulse.fromJson(await _api.get('/v1/insights/pulse'));
+
+  /// Interpreta una instrucción ("Cobra 185 por dos cafés"). No crea nada.
+  Future<InterpretResult> interpret(String text) async =>
+      InterpretResult.fromJson(
+        await _api.post('/v1/smartflow/interpret', body: {'text': text}),
+      );
+
   Future<AssistantMessage> ask(
     String question,
     List<AssistantMessage> history,
@@ -201,6 +224,32 @@ class InsightsRepository {
       charts: (j['charts'] as List? ?? const [])
           .map((c) => ChartSpec.fromJson(c as Json))
           .toList(),
+      proposals: (j['proposals'] as List? ?? const [])
+          .map((p) => Proposal.fromJson(p as Json))
+          .toList(),
     );
+  }
+}
+
+class GoalsRepository {
+  new(this._api);
+
+  final ApiClient _api;
+
+  Future<List<GoalProgress>> current() async =>
+      ((await _api.get('/v1/goals'))['items'] as List? ?? const [])
+          .map((g) => GoalProgress.fromJson(g as Json))
+          .toList();
+
+  Future<GoalProgress> set(GoalPeriod period, int targetCents) async =>
+      GoalProgress.fromJson(
+        await _api.put(
+          '/v1/goals',
+          body: {'period': period.api, 'targetCents': targetCents},
+        ),
+      );
+
+  Future<void> remove(GoalPeriod period) async {
+    await _api.delete('/v1/goals/${period.api}');
   }
 }

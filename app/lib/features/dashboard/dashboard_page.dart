@@ -3,6 +3,7 @@ import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/charts.dart';
 import 'package:finova_ai/design/widgets/common.dart';
+import 'package:finova_ai/features/insights/pulse_widgets.dart';
 import 'package:finova_ai/router/app_router.dart';
 import 'package:finova_ai/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,6 +58,8 @@ class DashboardPage extends ConsumerWidget {
                   ],
                 ),
               },
+              const SizedBox(height: Space.lg),
+              const PulseSection(),
               const SizedBox(height: Space.lg),
               const _AssistantCard(),
               const SizedBox(height: Space.lg),

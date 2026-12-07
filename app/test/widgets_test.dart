@@ -31,11 +31,18 @@ void main() {
             StatusChip(ChargeStatus.succeeded),
             StatusChip(ChargeStatus.failed),
             StatusChip(ChargeStatus.cancelled),
+            StatusChip(ChargeStatus.cancelled, reason: 'expired'),
           ],
         ),
       ),
     );
-    for (final label in ['Pendiente', 'Exitoso', 'Fallido', 'Cancelado']) {
+    for (final label in [
+      'Esperando pago',
+      'Pagado',
+      'Fallido',
+      'Cancelado',
+      'Expirado',
+    ]) {
       expect(find.text(label), findsOneWidget);
     }
   });

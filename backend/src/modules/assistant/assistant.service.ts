@@ -18,8 +18,11 @@ export interface AssistantReply {
   charts: ChartSpec[];
   /** Propuestas de SmartFlow (cobro o meta) que el comerciante debe confirmar en la app. */
   proposals: Proposal[];
-  /** "claude": respuesta del modelo. "rules": asistente básico sin IA (no hay credenciales de Claude). */
-  source: "claude" | "rules";
+  /**
+   * "claude": respuesta del modelo. "rules": asistente básico sin IA (no hay credenciales de Claude).
+   * "smartflow": propuesta del intérprete de órdenes, sin modelo.
+   */
+  source: "claude" | "rules" | "smartflow";
   hasData: boolean;
 }
 
@@ -74,7 +77,7 @@ export class AssistantService {
     // SmartFlow por reglas primero: una orden clara ("cobra 185 por dos cafés") no necesita al modelo.
     const flow = await this.smartflow.interpret(businessId, question);
     if (flow.status === "proposal") {
-      return { text: flow.message, charts: [], proposals: [flow.proposal], source: "rules", hasData };
+      return { text: flow.message, charts: [], proposals: [flow.proposal], source: "smartflow", hasData };
     }
     if (this.opts.enabled === false) {
       if (flow.status === "needs_info") return { text: flow.message, charts: [], proposals: [], source: "rules", hasData };

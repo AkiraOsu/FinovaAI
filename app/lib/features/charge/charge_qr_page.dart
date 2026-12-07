@@ -332,7 +332,9 @@ class _StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
-    if (!charge.isPending) return StatusChip(charge.status);
+    if (!charge.isPending) {
+      return StatusChip(charge.status, reason: charge.statusReason);
+    }
     final r = remaining;
     final time = r == null || r.isNegative
         ? ''

@@ -31,7 +31,9 @@ class ChargeDetailPage extends ConsumerWidget {
                 ),
                 const SizedBox(height: Space.lg),
               ],
-              Center(child: StatusChip(value.status)),
+              Center(
+                child: StatusChip(value.status, reason: value.statusReason),
+              ),
               const SizedBox(height: Space.sm),
               Center(
                 child: AmountText(

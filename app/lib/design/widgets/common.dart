@@ -145,9 +145,12 @@ class SimulationBanner extends StatelessWidget {
 
 /// Etiqueta de estado de un cobro.
 class StatusChip extends StatelessWidget {
-  const new(this.status, {super.key});
+  const new(this.status, {super.key, this.reason});
 
   final ChargeStatus status;
+
+  /// Motivo del estado: con `expired` se muestra "Expirado".
+  final String? reason;
 
   @override
   Widget build(BuildContext context) {
@@ -165,7 +168,7 @@ class StatusChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.pill),
       ),
       child: Text(
-        status.label,
+        reason == 'expired' ? 'Expirado' : status.label,
         style: context.text.labelSmall?.copyWith(
           color: fg,
           fontWeight: FontWeight.w700,
@@ -450,7 +453,7 @@ class ChargeTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 4),
-                StatusChip(charge.status),
+                StatusChip(charge.status, reason: charge.statusReason),
               ],
             ),
           ],

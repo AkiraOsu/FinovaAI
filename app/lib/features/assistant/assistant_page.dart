@@ -1,18 +1,33 @@
 import 'package:finova_ai/core/network/api_exception.dart';
+import 'package:finova_ai/core/utils/formatters.dart';
 import 'package:finova_ai/data/models.dart';
+import 'package:finova_ai/data/smart_models.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/charts.dart';
 import 'package:finova_ai/design/widgets/common.dart';
+import 'package:finova_ai/features/charge/charge_confirm_sheet.dart';
 import 'package:finova_ai/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _suggestions = [
-  '¿Cuánto vendí hoy?',
+  '¿Cómo va mi negocio?',
+  'Cobra 185 pesos por dos cafés y un sándwich',
+  r'Quiero vender $5,000 esta semana',
   '¿Cuál fue mi mejor día este mes?',
   'Compara esta semana con la pasada',
-  '¿A qué hora vendo más?',
 ];
+
+/// Propuestas que el comerciante ya confirmó en esta sesión.
+class ConfirmedProposals extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const {};
+
+  void add(String id) => state = {...state, id};
+}
+
+final confirmedProposalsProvider =
+    NotifierProvider<ConfirmedProposals, Set<String>>(ConfirmedProposals.new);
 
 /// Conversación de la sesión actual con el asistente.
 class AssistantController extends Notifier<List<AssistantMessage>> {
@@ -151,8 +166,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                         ),
                         const SizedBox(height: Space.sm),
                         Text(
-                          'Respondo con los cobros registrados en FINOVA. '
-                          'Si un dato no está registrado, te lo digo.',
+                          'Respondo con los cobros registrados en FINOVA y '
+                          'preparo cobros o metas que tú confirmas. Si un '
+                          'dato no está registrado, te lo digo.',
                           style: context.text.bodyMedium?.copyWith(
                             color: c.muted,
                           ),
@@ -234,6 +250,10 @@ class _Bubble extends StatelessWidget {
                 color: user ? c.onHero : c.text,
               ),
             ),
+            for (final p in message.proposals) ...[
+              const SizedBox(height: Space.md),
+              _ProposalCard(proposal: p),
+            ],
             for (final chart in message.charts) ...[
               const SizedBox(height: Space.lg),
               Text(chart.title, style: context.text.labelMedium),
@@ -329,7 +349,7 @@ class _Composer extends StatelessWidget {
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => onSend(null),
               decoration: const InputDecoration(
-                hintText: 'Pregunta sobre tu negocio…',
+                hintText: 'Pregunta o pide un cobro…',
                 counterText: '',
               ),
             ),
@@ -345,6 +365,125 @@ class _Composer extends StatelessWidget {
             ),
             icon: const Icon(Icons.arrow_upward_rounded),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tarjeta de confirmación de SmartFlow. El cobro o la meta solo existen
+/// después de que el comerciante toca "Confirmar".
+class _ProposalCard extends ConsumerStatefulWidget {
+  const new({required this.proposal});
+
+  final Proposal proposal;
+
+  @override
+  ConsumerState<_ProposalCard> createState() => _ProposalCardState();
+}
+
+class _ProposalCardState extends ConsumerState<_ProposalCard> {
+  bool _busy = false;
+
+  Future<void> _confirm() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final p = widget.proposal;
+    try {
+      switch (p) {
+        case ChargeProposal():
+          final created = await confirmAndCreateCharge(
+            context,
+            ref,
+            amountCents: p.amountCents,
+            concept: p.concept,
+            idempotencyKey: p.id,
+            proposalId: p.id,
+            replaceRoute: false,
+          );
+          if (created) ref.read(confirmedProposalsProvider.notifier).add(p.id);
+        case GoalProposal():
+          await ref.read(goalsRepositoryProvider).set(p.period, p.targetCents);
+          refreshSalesData(ref);
+          ref.read(confirmedProposalsProvider.notifier).add(p.id);
+      }
+    } on Exception catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.finova;
+    final p = widget.proposal;
+    final done = ref.watch(confirmedProposalsProvider).contains(p.id);
+    final (icon, title, amount, detail) = switch (p) {
+      ChargeProposal() => (
+        Icons.qr_code_2_rounded,
+        'Cobro CoDi',
+        p.amountCents,
+        p.concept.isEmpty ? 'Sin concepto' : p.concept,
+      ),
+      GoalProposal() => (
+        Icons.flag_rounded,
+        'Meta ${p.period.adjective}',
+        p.targetCents,
+        p.period.label,
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.all(Space.md),
+      decoration: BoxDecoration(
+        color: c.cardAlt,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: c.positive),
+              const SizedBox(width: Space.xs),
+              Text(title, style: context.text.labelMedium),
+            ],
+          ),
+          const SizedBox(height: Space.xs),
+          Text(formatMxn(amount), style: context.text.headlineSmall),
+          Text(detail, style: context.text.bodyMedium),
+          if (p is ChargeProposal && p.items.isNotEmpty)
+            for (final i in p.items)
+              Text(
+                '${i.quantity} × ${formatMxn(i.unitPriceCents)} '
+                '${i.description}',
+                style: context.text.bodySmall?.copyWith(color: c.muted),
+              ),
+          const SizedBox(height: Space.md),
+          if (done)
+            Row(
+              children: [
+                Icon(Icons.check_circle_rounded, size: 18, color: c.positive),
+                const SizedBox(width: Space.xs),
+                Text(
+                  p is ChargeProposal ? 'Cobro generado' : 'Meta guardada',
+                  style: context.text.labelMedium,
+                ),
+              ],
+            )
+          else
+            FilledButton.icon(
+              onPressed: _busy ? null : _confirm,
+              icon: Icon(
+                p is ChargeProposal
+                    ? Icons.qr_code_2_rounded
+                    : Icons.check_rounded,
+              ),
+              label: Text(
+                p is ChargeProposal ? 'Revisar y cobrar' : 'Confirmar meta',
+              ),
+            ),
         ],
       ),
     );

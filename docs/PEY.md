@@ -11,9 +11,20 @@ Esta integración usa solo lo que publica la documentación de Pey. Nada de lo q
 | Crear QR | `POST /codi/qr` con `amount` (MXN), `concept` (≤40), `expiration` (0 o ≥360 s), `numRef` (1 a 7 dígitos), `metadata`. Responde `201 {id, qrString, qrImage}`. | [Create QR](https://docs.pey.mx/en/docs/api/create-qr/) |
 | Consultar pagos | `GET /transaction/codi/qr/{id}` devuelve `{items[], nextToken}`, 20 por página. Estados `PENDING` y `PAID`. | [Get CoDi QR transactions](https://docs.pey.mx/en/docs/api/get-co-di-qr-transactions/) |
 | Webhook | Evento `codi.qr.payment_received` con `codiQrId`, `transactionId`, `amount`, `datePaid`, `metadata`. Firmado con Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`, secreto `whsec_…`). | [Webhook CoDi QR](https://docs.pey.mx/en/docs/webhooks/codi/qr/) |
-| Errores | `{"error": {"message", "type", "requestId"}}` | openapi.json |
+| Errores | `{"error": {"message", "type", "requestId"}}`. 400: `INVALID_REQUEST`, `PEY_CONSISTENCY_ERROR`, `INVALID_STATE`, `INVALID_AMOUNT`, `INVALID_PARAMETER`. 429: `CALL_LIMIT_REACHED`. 503: `SERVICE_UNAVAILABLE`, `FLAGS_UNAVAILABLE`. | openapi.json |
+| Versión | Cabecera de versión de API `2026-10-20`. | openapi.json |
+| Webhooks por key | Un webhook por API key. El secreto se puede rotar. | [docs.pey.mx](https://docs.pey.mx/en/docs/) |
+| Otros eventos | `payment_link.status_updated` y `bank.account.updated`. FINOVA los responde con 200 y no los procesa. | [docs.pey.mx](https://docs.pey.mx/en/docs/) |
+| Pagos repetidos | Un QR acepta más de un pago hasta que vence. | Create QR |
+| CLABE | El registro de una CLABE para CoDi ante Banxico tarda 5 días hábiles. | [docs.pey.mx](https://docs.pey.mx/en/docs/) |
 
-La documentación no describe un endpoint para cancelar un QR. Tampoco describe una cabecera de idempotencia.
+La documentación no describe:
+
+- un endpoint para cancelar un QR, ni estados de fallo, cancelación o reembolso (solo `PENDING` y `PAID`);
+- una cabecera de idempotencia;
+- la política de reintentos ni el tiempo de espera del webhook.
+
+FINOVA no supone ninguno de esos comportamientos.
 
 ## Cómo lo usa FINOVA
 
@@ -29,18 +40,27 @@ Casos especiales:
 - Un pago con monto distinto queda marcado `amount_mismatch`. Si es menor, el cobro sigue pendiente con motivo `partial_payment`.
 - Cancelar en FINOVA no anula el QR en Pey. Si el cliente paga antes del vencimiento, el pago se registra con la marca `paid_after_cancel`.
 - Al vencer el QR, el cobro pasa a `CANCELLED` con motivo `expired`.
+- Un segundo pago al mismo QR ya pagado se registra con la marca `extra_payment`, sin duplicar la venta original.
+- Una firma inválida responde 401 y deja en `audit_log` la acción `webhook.rejected` con el `webhook-id`, sin guardar el cuerpo.
+
+## Controles financieros
+
+- La app no tiene ninguna ruta que marque un cobro como pagado. `POST /v1/charges` rechaza campos extra (`.strict()`), y `PUT`/`PATCH` sobre un cobro responden 404.
+- `SUCCEEDED` solo lo escribe el backend al registrar un pago verificado (webhook firmado o consulta a Pey).
+- Cada cobro creado, cancelado, vencido o pagado deja una fila en `audit_log`. La tabla tiene una regla que ignora `UPDATE`.
+- `GET /v1/charges/:id/audit` y `GET /v1/audit` muestran esa bitácora solo al negocio dueño.
 
 ## Para activar cobros reales
 
 Hace falta lo siguiente. Nada de esto está en el repositorio.
 
-1. Cuenta de Pey con CLABE vinculada y CoDi activo.
+1. Cuenta de Pey con CLABE propia vinculada y CoDi activo (5 días hábiles de registro ante Banxico).
 2. API key de portal.pey.mx → Desarrollador.
-3. Backend desplegado con URL pública HTTPS (Render, Railway, Fly.io u otro) y PostgreSQL (por ejemplo Supabase).
+3. Backend desplegado con URL pública HTTPS y PostgreSQL. `render.yaml` en la raíz despliega `backend/Dockerfile` en Render; `DATABASE_URL` puede ser de Supabase.
 4. Webhook registrado en portal.pey.mx apuntando a `https://<tu-backend>/v1/webhooks/pey`, y su secreto `whsec_…`.
-5. Variables del backend: `PAYMENTS_MODE=pey`, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `DATABASE_URL`, `JWT_SECRET`, `PUBLIC_BASE_URL`.
+5. Variables del backend: `PAYMENTS_MODE=pey`, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `DATABASE_URL`, `JWT_SECRET`, `PUBLIC_BASE_URL`, `CORS_ORIGINS`. Con `NODE_ENV=production` el servidor no arranca sin `DATABASE_URL` ni con un `PUBLIC_BASE_URL` que no sea HTTPS.
 
-Pey indica que las pruebas se hacen en producción con montos de $0.01.
+Pey indica que las pruebas se hacen en producción con montos de $0.01. Usa solo tu propia cuenta bancaria para pagar.
 
 ## Modo SIMULACIÓN
 

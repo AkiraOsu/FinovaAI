@@ -44,6 +44,8 @@ class ApiClient {
   Future<Map<String, dynamic>> put(String path, {Object? body}) =>
       _send('PUT', path, body: body);
 
+  Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
+
   /// Renueva la sesión con el refresh token guardado. Devuelve `false` si no
   /// hay sesión válida.
   Future<bool> refreshSession() {

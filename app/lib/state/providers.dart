@@ -6,6 +6,7 @@ import 'package:finova_ai/core/network/api_exception.dart';
 import 'package:finova_ai/core/storage/token_storage.dart';
 import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/data/repositories.dart';
+import 'package:finova_ai/data/smart_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,6 +31,10 @@ final chargesRepositoryProvider = Provider<ChargesRepository>(
 
 final insightsRepositoryProvider = Provider<InsightsRepository>(
   (ref) => InsightsRepository(ref.watch(apiClientProvider)),
+);
+
+final goalsRepositoryProvider = Provider<GoalsRepository>(
+  (ref) => GoalsRepository(ref.watch(apiClientProvider)),
 );
 
 /// Modo de pagos del backend. Mientras `isSimulation` sea true, la app
@@ -173,9 +178,25 @@ final chargeDetailProvider = FutureProvider.autoDispose.family<Charge, String>(
   (ref, id) => ref.watch(chargesRepositoryProvider).get(id),
 );
 
-/// Refresca el dashboard después de registrar una venta.
+/// Business Pulse: resumen del día, insights con evidencia y metas.
+final pulseProvider = FutureProvider.autoDispose<Pulse>(
+  (ref) => ref.watch(insightsRepositoryProvider).pulse(),
+);
+
+final goalsProvider = FutureProvider.autoDispose<List<GoalProgress>>(
+  (ref) => ref.watch(goalsRepositoryProvider).current(),
+);
+
+final recentConceptsProvider = FutureProvider.autoDispose<List<String>>(
+  (ref) => ref.watch(chargesRepositoryProvider).recentConcepts(),
+);
+
+/// Refresca el dashboard, el pulso y las metas después de registrar una
+/// venta o cambiar una meta.
 void refreshSalesData(WidgetRef ref) {
   ref
     ..invalidate(overviewProvider)
-    ..invalidate(recentChargesProvider);
+    ..invalidate(recentChargesProvider)
+    ..invalidate(pulseProvider)
+    ..invalidate(goalsProvider);
 }

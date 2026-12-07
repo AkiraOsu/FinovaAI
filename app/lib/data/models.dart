@@ -2,6 +2,8 @@
 /// centavos (enteros) para evitar errores de redondeo.
 library;
 
+import 'package:finova_ai/data/smart_models.dart';
+
 typedef Json = Map<String, dynamic>;
 
 DateTime? _date(Object? v) =>
@@ -69,8 +71,8 @@ class ServerConfig {
 }
 
 enum ChargeStatus {
-  pending('PENDING', 'Pendiente'),
-  succeeded('SUCCEEDED', 'Exitoso'),
+  pending('PENDING', 'Esperando pago'),
+  succeeded('SUCCEEDED', 'Pagado'),
   failed('FAILED', 'Fallido'),
   cancelled('CANCELLED', 'Cancelado');
 
@@ -128,6 +130,7 @@ class Charge {
     this.expiresAt,
     this.paidAt,
     this.payments = const [],
+    this.source = 'manual',
   });
 
   factory fromJson(Json j) => Charge(
@@ -144,6 +147,7 @@ class Charge {
     expiresAt: _date(j['expiresAt']),
     paidAt: _date(j['paidAt']),
     createdAt: _date(j['createdAt']) ?? DateTime.now(),
+    source: j['source'] as String? ?? 'manual',
     payments:
         (j['payments'] as List?)
             ?.map((p) => Payment.fromJson(p as Json))
@@ -166,7 +170,23 @@ class Charge {
   final DateTime createdAt;
   final List<Payment> payments;
 
+  /// `manual` o `smartflow` (propuesta del asistente confirmada).
+  final String source;
+
   bool get isPending => status == ChargeStatus.pending;
+
+  bool get isExpired =>
+      status == ChargeStatus.cancelled && statusReason == 'expired';
+
+  /// Estado en palabras. Pey solo documenta PENDING y PAID: "expirada" es el
+  /// vencimiento del QR que FINOVA define al crearlo.
+  String get statusLabel => switch (status) {
+    ChargeStatus.pending => 'Esperando pago',
+    ChargeStatus.succeeded => 'Pago confirmado',
+    ChargeStatus.failed => 'Pago fallido',
+    ChargeStatus.cancelled when isExpired => 'Solicitud expirada',
+    ChargeStatus.cancelled => 'Cancelado',
+  };
 
   String get displayConcept => concept.isEmpty ? 'Cobro CoDi' : concept;
 
@@ -176,6 +196,7 @@ class Charge {
     'cancelled_by_user' => 'Cancelado por ti',
     'partial_payment' => 'Pago parcial recibido',
     'amount_mismatch' => 'El monto pagado no coincide',
+    'paid_after_cancel' => 'Pagado después de cancelar',
     _ => null,
   };
 }
@@ -351,12 +372,16 @@ class AssistantMessage {
     required this.role,
     required this.text,
     this.charts = const [],
+    this.proposals = const [],
     this.source,
   });
 
   final String role;
   final String text;
   final List<ChartSpec> charts;
+
+  /// Propuestas de SmartFlow que el comerciante debe confirmar.
+  final List<Proposal> proposals;
 
   /// `claude` o `rules` (asistente básico sin IA).
   final String? source;
