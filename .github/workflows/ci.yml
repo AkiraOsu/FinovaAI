@@ -26,7 +26,6 @@ jobs:
   flutter:
     name: App (análisis y pruebas)
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('app/pubspec.yaml') != '' }}
     defaults:
       run:
         working-directory: app
