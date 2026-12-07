@@ -159,7 +159,7 @@ export class AssistantService {
       };
     }
     const s = await this.stats.summary(businessId, period);
-    const sim = s.simulatedCount ? ` Incluye ${s.simulatedCount} cobros de SIMULACIÓN, no son dinero real.` : "";
+    const sim = s.simulatedCount ? ` Incluye ${s.simulatedCount} ${s.simulatedCount === 1 ? "cobro" : "cobros"} de SIMULACIÓN, no son dinero real.` : "";
     const text = s.count
       ? `Vendiste ${formatMxn(s.totalCents)} ${label} en ${s.count} ${s.count === 1 ? "venta" : "ventas"}. Ticket promedio: ${formatMxn(s.averageTicketCents)}.${sim}`
       : `No tengo ventas registradas ${label}.`;
