@@ -1,9 +1,14 @@
 # Blueprint de Render para el backend (https://render.com/docs/blueprint-spec).
 # Los valores con sync: false se capturan en el panel de Render; nunca se guardan en el repositorio.
+#
+# Primer despliegue: PAYMENTS_MODE=simulation, sin llaves de Pey.
+# Cobros reales: en el panel, define PEY_API_KEY y PEY_WEBHOOK_SECRET y cambia PAYMENTS_MODE a pey.
+# PUBLIC_BASE_URL no hace falta: el backend usa RENDER_EXTERNAL_URL, que pone Render.
 services:
   - type: web
     name: finova-backend
     runtime: docker
+    plan: free
     rootDir: backend
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
@@ -11,20 +16,24 @@ services:
       - key: NODE_ENV
         value: production
       - key: PAYMENTS_MODE
-        value: pey
-      - key: PUBLIC_BASE_URL
-        sync: false # https://<tu-servicio>.onrender.com
+        value: simulation
       - key: DATABASE_URL
-        sync: false # cadena de conexión de Supabase o PostgreSQL
+        fromDatabase:
+          name: finova-db
+          property: connectionString
       - key: JWT_SECRET
         generateValue: true
-      - key: CORS_ORIGINS
-        sync: false # URL de la demo web, si la publicas
+      - key: CHARGE_EXPIRATION_SECONDS
+        value: "600"
       - key: PEY_API_KEY
         sync: false
       - key: PEY_WEBHOOK_SECRET
         sync: false
-      - key: CHARGE_EXPIRATION_SECONDS
-        value: "600"
       - key: ANTHROPIC_API_KEY
         sync: false
+
+databases:
+  - name: finova-db
+    plan: free
+    databaseName: finova
+    user: finova

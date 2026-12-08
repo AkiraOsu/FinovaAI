@@ -49,7 +49,9 @@ const EnvSchema = z
 export type Env = z.infer<typeof EnvSchema>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = EnvSchema.safeParse(source);
+  // Render publica la URL HTTPS del servicio en RENDER_EXTERNAL_URL.
+  const publicBaseUrl = emptyToUndefined(source.PUBLIC_BASE_URL) ?? emptyToUndefined(source.RENDER_EXTERNAL_URL);
+  const parsed = EnvSchema.safeParse({ ...source, PUBLIC_BASE_URL: publicBaseUrl });
   if (!parsed.success) {
     const lines = parsed.error.issues.map((i) => `  • ${i.path.join(".")}: ${i.message}`).join("\n");
     throw new Error(`Configuración inválida:\n${lines}`);
