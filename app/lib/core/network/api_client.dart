@@ -28,7 +28,8 @@ class ApiClient {
   /// Se llama cuando el backend emite una sesión nueva.
   void Function(Map<String, dynamic> session)? onSession;
 
-  static const _timeout = Duration(seconds: 20);
+  /// Un servidor gratuito de Render tarda 50 s o más en despertar.
+  static const _timeout = Duration(seconds: 75);
 
   Future<Map<String, dynamic>> get(
     String path, {
