@@ -9,6 +9,7 @@ import {
   sha256,
   verifyPassword,
 } from "./crypto.js";
+import { LoginThrottle } from "./login-throttle.js";
 
 export interface UserRow {
   id: string;
@@ -27,10 +28,14 @@ export interface Session {
 
 const RESET_TTL_MINUTES = 30;
 
+/** Se compara contra este hash cuando el correo no existe, para que la respuesta tarde lo mismo. */
+const DUMMY_HASH = hashPassword(randomToken());
+
 export class AuthService {
   constructor(
     private readonly db: Db,
     private readonly signer: TokenSigner,
+    private readonly throttle = new LoginThrottle(),
   ) {}
 
   async register(input: { email: string; password: string; fullName: string }): Promise<Session> {
@@ -49,9 +54,15 @@ export class AuthService {
     const email = emailRaw.trim().toLowerCase();
     const [user] = await this.db.query<UserRow>("SELECT * FROM users WHERE email = $1", [email]);
     // Mismo mensaje para correo inexistente o contraseña incorrecta (no revela cuentas existentes).
-    if (!user || !(await verifyPassword(password, user.password_hash))) {
+    if (this.throttle.isBlocked(email)) {
+      throw Errors.tooMany("Demasiados intentos con este correo. Espera 15 minutos e intenta de nuevo");
+    }
+    const matches = await verifyPassword(password, user?.password_hash ?? (await DUMMY_HASH));
+    if (!user || !matches) {
+      this.throttle.fail(email);
       throw Errors.unauthorized("Correo o contraseña incorrectos");
     }
+    this.throttle.clear(email);
     return this.issueSession(user);
   }
 

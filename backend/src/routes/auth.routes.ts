@@ -43,7 +43,9 @@ export async function authRoutes(app: FastifyInstance, c: Container) {
     const token = await c.auth.createPasswordReset(body.email);
     // Sin proveedor de correo configurado. En desarrollo se devuelve el token para probar el flujo;
     // en producción la respuesta es idéntica exista o no la cuenta.
-    const devResetToken = c.env.NODE_ENV !== "production" && token ? token : undefined;
+    // La URL pública HTTPS descarta un servidor publicado al que le falte NODE_ENV=production.
+    const isLocal = c.env.NODE_ENV !== "production" && !c.env.PUBLIC_BASE_URL.startsWith("https://");
+    const devResetToken = isLocal && token ? token : undefined;
     return {
       message: "Si el correo está registrado, recibirás instrucciones para restablecer tu contraseña.",
       emailDelivery: "not_configured",

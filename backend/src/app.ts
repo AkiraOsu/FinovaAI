@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import type { Env } from "./config/env.js";
 import { type Container, type ContainerOverrides, buildContainer } from "./container.js";
 import type { Db } from "./db/db.js";
+import { TRUSTED_PROXIES } from "./http/trusted-proxies.js";
 import { AppError } from "./lib/errors.js";
 import { authRoutes } from "./routes/auth.routes.js";
 import { chargesRoutes } from "./routes/charges.routes.js";
@@ -29,7 +30,7 @@ export async function buildApp(env: Env, db: Db, overrides: ContainerOverrides &
         censor: "[oculto]",
       },
     },
-    trustProxy: true,
+    trustProxy: TRUSTED_PROXIES,
     bodyLimit: 64 * 1024,
   });
 
