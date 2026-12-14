@@ -42,6 +42,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
+      # Las pruebas miden textos con Roboto; `flutter test` no descarga esa fuente.
+      - run: flutter precache --universal
       - run: flutter test
 
   android:

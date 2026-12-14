@@ -428,15 +428,22 @@ Future<void> setUpFonts() async {
   await initializeDateFormatting('es_MX');
   final root = Platform.environment['FLUTTER_ROOT'];
   if (root == null) return;
-  final dir = '$root/bin/cache/artifacts/material_fonts';
+  // Sin Roboto el texto mide el doble. Se instala con
+  // `flutter precache --universal`; `flutter test` no lo hace solo.
+  final fonts = {
+    for (final f in Directory(
+      '$root/bin/cache/artifacts/material_fonts',
+    ).listSync().whereType<File>())
+      f.uri.pathSegments.last.toLowerCase(): f,
+  };
   for (final (family, files) in [
     ('Roboto', ['roboto-regular.ttf', 'roboto-medium.ttf', 'roboto-bold.ttf']),
-    ('MaterialIcons', ['MaterialIcons-Regular.otf']),
+    ('MaterialIcons', ['materialicons-regular.otf']),
   ]) {
     final loader = FontLoader(family);
     for (final f in files) {
-      final file = File('$dir/$f');
-      if (!file.existsSync()) continue;
+      final file = fonts[f];
+      if (file == null) fail('Falta la fuente $f en Flutter');
       loader.addFont(file.readAsBytes().then(ByteData.sublistView));
     }
     await loader.load();
