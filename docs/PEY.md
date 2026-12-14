@@ -7,16 +7,17 @@ Esta integración usa solo lo que publica la documentación de Pey. Nada de lo q
 | Tema | Dato | Fuente |
 |---|---|---|
 | URL de la API | `https://api.pey.mx`. El ambiente de pruebas aparece como "próximamente". | [docs.pey.mx/openapi.json](https://docs.pey.mx/openapi.json) |
-| Autenticación | `Authorization: Bearer <API key>`. La key se crea en portal.pey.mx → Desarrollador. | [docs.pey.mx](https://docs.pey.mx/en/docs/) |
+| Autenticación | `Authorization: Bearer <API key>`. La key se crea en portal.pey.mx → Desarrollador. | [docs.pey.mx](https://docs.pey.mx/) |
 | Crear QR | `POST /codi/qr` con `amount` (MXN), `concept` (≤40), `expiration` (0 o ≥360 s), `numRef` (1 a 7 dígitos), `metadata`. Responde `201 {id, qrString, qrImage}`. | [Create QR](https://docs.pey.mx/en/docs/api/create-qr/) |
 | Consultar pagos | `GET /transaction/codi/qr/{id}` devuelve `{items[], nextToken}`, 20 por página. Estados `PENDING` y `PAID`. | [Get CoDi QR transactions](https://docs.pey.mx/en/docs/api/get-co-di-qr-transactions/) |
 | Webhook | Evento `codi.qr.payment_received` con `codiQrId`, `transactionId`, `amount`, `datePaid`, `metadata`. Firmado con Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`, secreto `whsec_…`). | [Webhook CoDi QR](https://docs.pey.mx/en/docs/webhooks/codi/qr/) |
 | Errores | `{"error": {"message", "type", "requestId"}}`. 400: `INVALID_REQUEST`, `PEY_CONSISTENCY_ERROR`, `INVALID_STATE`, `INVALID_AMOUNT`, `INVALID_PARAMETER`. 429: `CALL_LIMIT_REACHED`. 503: `SERVICE_UNAVAILABLE`, `FLAGS_UNAVAILABLE`. | openapi.json |
 | Versión | Cabecera de versión de API `2026-10-20`. | openapi.json |
-| Webhooks por key | Un webhook por API key. El secreto se puede rotar. | [docs.pey.mx](https://docs.pey.mx/en/docs/) |
-| Otros eventos | `payment_link.status_updated` y `bank.account.updated`. FINOVA los responde con 200 y no los procesa. | [docs.pey.mx](https://docs.pey.mx/en/docs/) |
+| Webhooks por key | Un webhook por API key. El secreto se puede rotar. | [docs.pey.mx](https://docs.pey.mx/) |
+| Otros eventos | `payment_link.status_updated` y `bank.account.updated`. FINOVA los responde con 200 y no los procesa. | [docs.pey.mx](https://docs.pey.mx/) |
 | Pagos repetidos | Un QR acepta más de un pago hasta que vence. | Create QR |
-| CLABE | El registro de una CLABE para CoDi ante Banxico tarda 5 días hábiles. | [docs.pey.mx](https://docs.pey.mx/en/docs/) |
+| CLABE | El registro de una CLABE para CoDi ante Banxico tarda 5 días hábiles. | [Crear una API key](https://docs.pey.mx/docs/tutorials/getting-started/create-an-api-key/) |
+| Cuenta de pruebas | Pey publica una CLABE que se activa de inmediato y recibe pagos reales. Esos pagos no se devuelven. | [Crear una API key](https://docs.pey.mx/docs/tutorials/getting-started/create-an-api-key/) |
 
 La documentación no describe:
 
@@ -52,13 +53,15 @@ Casos especiales:
 
 ## Para activar cobros reales
 
+Guía paso a paso: [ACTIVAR_PEY.md](ACTIVAR_PEY.md).
+
 Hace falta lo siguiente. Nada de esto está en el repositorio.
 
-1. Cuenta de Pey con CLABE propia vinculada y CoDi activo (5 días hábiles de registro ante Banxico).
+1. Cuenta de Pey con una cuenta de pago `codi` activa: la tuya (5 días hábiles de registro ante Banxico) o la de pruebas de Pey (inmediata).
 2. API key de portal.pey.mx → Desarrollador.
-3. Backend desplegado con URL pública HTTPS y PostgreSQL. `render.yaml` en la raíz despliega `backend/Dockerfile` en Render; `DATABASE_URL` puede ser de Supabase.
+3. Backend desplegado con URL pública HTTPS y PostgreSQL. `render.yaml` en la raíz despliega `backend/Dockerfile` en Render y crea la base.
 4. Webhook registrado en portal.pey.mx apuntando a `https://<tu-backend>/v1/webhooks/pey`, y su secreto `whsec_…`.
-5. Variables del backend: `PAYMENTS_MODE=pey`, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `DATABASE_URL`, `JWT_SECRET`, `PUBLIC_BASE_URL`, `CORS_ORIGINS`. Con `NODE_ENV=production` el servidor no arranca sin `DATABASE_URL` ni con un `PUBLIC_BASE_URL` que no sea HTTPS.
+5. Variables del backend: `PAYMENTS_MODE=pey`, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `DATABASE_URL`, `JWT_SECRET`, `PUBLIC_BASE_URL`, `CORS_ORIGINS`. En Render, `PUBLIC_BASE_URL` sale de `RENDER_EXTERNAL_URL`. Con `NODE_ENV=production` y `PAYMENTS_MODE=pey` el servidor no arranca sin `DATABASE_URL` ni con un `PUBLIC_BASE_URL` que no sea HTTPS.
 
 Pey indica que las pruebas se hacen en producción con montos de $0.01. Usa solo tu propia cuenta bancaria para pagar.
 
