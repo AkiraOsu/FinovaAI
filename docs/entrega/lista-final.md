@@ -12,7 +12,7 @@ Una entrega incompleta, o con la demo o el video sin funcionar, cuenta como no e
 |---|---|---|
 | [ ] | PENDIENTE: activar Pey con la cuenta de pruebas, según [ACTIVAR_PEY.md](../ACTIVAR_PEY.md) | Dueño |
 | [ ] | PENDIENTE: un cobro real de $0.01, pagado desde tu banco | Dueño |
-| [ ] | PENDIENTE: publicar la demo web en <https://finova-backend-ze05.onrender.com> | Equipo técnico |
+| [x] | Demo web publicada en <https://finova-backend-ze05.onrender.com> | Equipo técnico |
 | [ ] | PENDIENTE: crear la cuenta de prueba para el jurado en FINOVA, llenar los datos del negocio y dejar ahí el cobro real pagado | Dueño |
 | [ ] | PENDIENTE: grabar y subir el video, según [guion-video.md](guion-video.md) | Dueño |
 | [ ] | PENDIENTE: crear el proyecto en pey.build y vincular a todo el equipo | Dueño |
@@ -22,7 +22,7 @@ Una entrega incompleta, o con la demo o el video sin funcionar, cuenta como no e
 | Listo | Elemento | Estado | Quién |
 |---|---|---|---|
 | [ ] | Nombre y descripción, máximo 500 palabras | Texto en [descripcion.md](descripcion.md). Falta quitar el aviso PENDIENTE. | Dueño |
-| [ ] | Enlace público de la demo y acceso de prueba | PENDIENTE | Dueño y equipo técnico |
+| [ ] | Enlace público de la demo y acceso de prueba | Enlace listo. Falta la cuenta del jurado. | Dueño y equipo técnico |
 | [ ] | Video de máximo 3 minutos | PENDIENTE | Dueño |
 | [ ] | Declaración de componentes previos y de terceros | Borrador abajo. Falta confirmarlo. | Dueño |
 | [ ] | Instrucciones, máximo 1,000 palabras | Texto en [instrucciones-de-prueba.md](instrucciones-de-prueba.md). Faltan acceso y contacto. | Dueño |

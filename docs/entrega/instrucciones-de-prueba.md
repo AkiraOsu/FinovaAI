@@ -1,6 +1,6 @@
 # Cómo probar FINOVA AI
 
-> PENDIENTE: al 14 de diciembre la demo web no está publicada y el servidor está en simulación. Entrega este texto y borra este aviso cuando ambas cosas estén listas.
+> PENDIENTE: al 14 de diciembre el servidor está en simulación. Entrega este texto y borra este aviso cuando cobre de verdad.
 
 Tiempo: 5 minutos. Para pagar necesitas la app de un banco que acepte CoDi.
 
