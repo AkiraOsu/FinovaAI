@@ -28,6 +28,9 @@ export interface Session {
 
 const RESET_TTL_MINUTES = 30;
 
+/** Dos pestañas, o un reintento cuya respuesta se perdió, pueden presentar el mismo refresh token casi a la vez. */
+const ROTATION_GRACE_SECONDS = 30;
+
 /** Se compara contra este hash cuando el correo no existe, para que la respuesta tarde lo mismo. */
 const DUMMY_HASH = hashPassword(randomToken());
 
@@ -75,21 +78,24 @@ export class AuthService {
   async refresh(refreshToken: string): Promise<Session> {
     const hash = sha256(refreshToken);
     const result = await this.db.tx(async (q): Promise<Session | "reused" | null> => {
-      const [row] = await q.query<{ id: string; user_id: string; expires_at: Date; revoked_at: Date | null }>(
-        "SELECT id, user_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE",
-        [hash],
+      const [row] = await q.query<{ id: string; user_id: string; expires_at: Date; revoked_at: Date | null; just_rotated: boolean }>(
+        `SELECT id, user_id, expires_at, revoked_at,
+                coalesce(rotated_at > now() - make_interval(secs => $2::int), false) AS just_rotated
+         FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE`,
+        [hash, ROTATION_GRACE_SECONDS],
       );
       if (!row) return null;
-      if (row.revoked_at) {
+      if (row.revoked_at && !row.just_rotated) {
         // Reutilización de un token revocado: posible robo. Se revocan todas las sesiones del usuario.
         // Se devuelve un marcador (no se lanza error) para que la transacción confirme la revocación.
-        await q.query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [
-          row.user_id,
-        ]);
+        await this.revokeAll(q, row.user_id);
         return "reused";
       }
       if (new Date(row.expires_at) < new Date()) return null;
-      await q.query("UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1", [row.id]);
+      // Dentro de la gracia se conserva la primera rotación: el plazo no se extiende con cada reintento.
+      await q.query("UPDATE refresh_tokens SET revoked_at = now(), rotated_at = now() WHERE id = $1 AND revoked_at IS NULL", [
+        row.id,
+      ]);
       const [user] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1", [row.user_id]);
       if (!user) return null;
       return this.issueSession(user, q);
@@ -99,9 +105,21 @@ export class AuthService {
   }
 
   async logout(refreshToken: string): Promise<void> {
-    await this.db.query("UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [
-      sha256(refreshToken),
-    ]);
+    const hash = sha256(refreshToken);
+    await this.db.query("UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [hash]);
+    // Tras cerrar sesión, un token recién rotado ya no sirve para abrir otra.
+    await this.db.query(
+      "UPDATE refresh_tokens SET rotated_at = NULL WHERE rotated_at IS NOT NULL AND user_id = (SELECT user_id FROM refresh_tokens WHERE token_hash = $1)",
+      [hash],
+    );
+  }
+
+  private async revokeAll(q: { query: Db["query"] }, userId: string): Promise<void> {
+    await q.query(
+      `UPDATE refresh_tokens SET revoked_at = coalesce(revoked_at, now()), rotated_at = NULL
+       WHERE user_id = $1 AND (revoked_at IS NULL OR rotated_at IS NOT NULL)`,
+      [userId],
+    );
   }
 
   /**
@@ -132,9 +150,7 @@ export class AuthService {
       if (!row) throw Errors.badRequest("El enlace de recuperación no es válido o ya expiró");
       await q.query("UPDATE users SET password_hash = $1 WHERE id = $2", [await hashPassword(newPassword), row.user_id]);
       await q.query("UPDATE password_resets SET used_at = now() WHERE id = $1", [row.id]);
-      await q.query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [
-        row.user_id,
-      ]);
+      await this.revokeAll(q, row.user_id);
     });
   }
 

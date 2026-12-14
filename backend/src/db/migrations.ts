@@ -149,6 +149,13 @@ ALTER TABLE charges ADD COLUMN last_verified_at timestamptz;
 CREATE INDEX charges_sweep_idx ON charges (status, updated_at) WHERE provider = 'pey';
 `,
   },
+  {
+    id: "004_refresh_rotated_at",
+    sql: `
+-- Momento en que un refresh token se cambió por otro. Distingue un reintento inmediato de un robo.
+ALTER TABLE refresh_tokens ADD COLUMN rotated_at timestamptz;
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {

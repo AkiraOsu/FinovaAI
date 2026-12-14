@@ -55,11 +55,25 @@ describe("autenticación", () => {
     const second = r1.json().refreshToken;
     expect(second).not.toBe(first);
 
+    // Dos pestañas a la vez: dentro de 30 s el mismo token aún sirve y nadie pierde su sesión.
+    const twin = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: first } });
+    expect(twin.statusCode).toBe(200);
+    await t.db.query("UPDATE refresh_tokens SET rotated_at = now() - interval '31 seconds' WHERE rotated_at IS NOT NULL");
+
     const reuse = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: first } });
     expect(reuse.statusCode).toBe(401);
     // Tras detectar reutilización, el token nuevo también queda revocado.
     const after = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: second } });
     expect(after.statusCode).toBe(401);
+  });
+
+  it("cerrar sesión invalida también el token recién rotado", async () => {
+    const login = await t.app.inject({ method: "POST", url: "/v1/auth/login", payload: { email, password: "Segura2024" } });
+    const old = login.json().refreshToken;
+    const r = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: old } });
+    await t.app.inject({ method: "POST", url: "/v1/auth/logout", payload: { refreshToken: r.json().refreshToken } });
+    const again = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: old } });
+    expect(again.statusCode).toBe(401);
   });
 
   it("protege rutas y pide configurar el negocio", async () => {
