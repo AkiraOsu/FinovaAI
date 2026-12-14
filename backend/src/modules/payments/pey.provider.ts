@@ -42,6 +42,7 @@ export class PeyProvider implements PaymentProvider {
     private readonly apiKey: string,
     private readonly baseUrl: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly log?: { info(obj: object, msg: string): void; warn(obj: object, msg: string): void },
   ) {}
 
   async createQr(input: CreateQrInput): Promise<CreatedQr> {
@@ -81,6 +82,21 @@ export class PeyProvider implements PaymentProvider {
     return out;
   }
 
+  /**
+   * Comprueba la API key con un GET de solo lectura documentado: GET /transaction/api-key (primera página).
+   * El contrato no documenta un código para llave inválida: 401 y 403 se tratan como rechazo, cualquier otra
+   * respuesta (400, 429, 5xx, red) como "no se pudo comprobar".
+   */
+  async checkApiKey(): Promise<"accepted" | "rejected" | "unchecked"> {
+    try {
+      await this.request("GET", "/transaction/api-key");
+      return "accepted";
+    } catch (err) {
+      const status = (err as { details?: { status?: number } }).details?.status;
+      return status === 401 || status === 403 ? "rejected" : "unchecked";
+    }
+  }
+
   private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     let res: Response;
     try {
@@ -95,7 +111,13 @@ export class PeyProvider implements PaymentProvider {
         signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
-      throw Errors.provider("No se pudo contactar a Pey", { cause: String(err) });
+      // El detalle técnico queda en el log del servidor; al cliente solo llega el mensaje genérico.
+      const e = err as { name?: string; code?: string; cause?: { code?: string } };
+      this.log?.warn(
+        { method, path: path.split("?")[0], errName: e.name, errCode: e.code ?? e.cause?.code },
+        "No se pudo contactar a Pey",
+      );
+      throw Errors.provider("No se pudo contactar a Pey");
     }
     const text = await res.text();
     let json: unknown = {};

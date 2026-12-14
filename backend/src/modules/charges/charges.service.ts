@@ -25,6 +25,8 @@ export interface ChargeRow {
   expires_at: Date | null;
   paid_at: Date | null;
   last_reconciled_at: Date | null;
+  /** Inicio de la última consulta a Pey que respondió bien. */
+  last_verified_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -102,9 +104,37 @@ export interface ListChargesFilter {
   before?: Date;
 }
 
+export interface CreateChargeInput {
+  amountCents: number;
+  concept: string;
+  idempotencyKey?: string;
+  userId?: string;
+  /** "smartflow" cuando el comerciante confirmó una propuesta del asistente. */
+  source?: ChargeSource;
+  proposalId?: string;
+}
+
 export type RecordOutcome = "recorded" | "duplicate";
 
 const RECONCILE_EVERY_MS = 5_000;
+
+/**
+ * Tope para vencer un cobro real sin haber podido preguntar a Pey después de su vencimiento.
+ * 1 hora cubre un reinicio en frío de Render y una caída corta de Pey; pasado ese tiempo el
+ * comerciante no puede seguir esperando un QR muerto. El cobro vence como `expired_unverified`
+ * y el barrido sigue consultando: si Pey confirma un pago, el cobro pasa a SUCCEEDED igualmente.
+ */
+export const UNVERIFIED_EXPIRY_GRACE_SECONDS = 3600;
+
+export interface ChargeLogger {
+  info(obj: object, msg: string): void;
+  warn(obj: object, msg: string): void;
+}
+
+export type ReconcileResult =
+  | { outcome: "skipped" }
+  | { outcome: "verified"; recorded: number }
+  | { outcome: "failed"; rateLimited: boolean };
 
 export class ChargesService {
   constructor(
@@ -112,7 +142,11 @@ export class ChargesService {
     private readonly provider: PaymentProvider,
     private readonly expirationSeconds: number,
     private readonly audit: AuditService,
+    private readonly log?: ChargeLogger,
   ) {}
+
+  /** Solicitudes de creación en curso por (negocio, Idempotency-Key): evita dos QR en Pey. */
+  private readonly creating = new Map<string, Promise<{ charge: ChargeDto; replayed: boolean }>>();
 
   get providerName() {
     return this.provider.name;
@@ -122,18 +156,22 @@ export class ChargesService {
    * Crea el cobro y su QR CoDi. Idempotente por (negocio, Idempotency-Key):
    * si la app reintenta la misma solicitud, recibe el mismo cobro y no se genera un segundo QR.
    */
-  async create(
-    businessId: string,
-    input: {
-      amountCents: number;
-      concept: string;
-      idempotencyKey?: string;
-      userId?: string;
-      /** "smartflow" cuando el comerciante confirmó una propuesta del asistente. */
-      source?: ChargeSource;
-      proposalId?: string;
-    },
-  ) {
+  async create(businessId: string, input: CreateChargeInput) {
+    if (!input.idempotencyKey) return this.createOnce(businessId, input);
+    // Misma llave en vuelo: la segunda solicitud espera a la primera y recibe su cobro, sin crear otro QR.
+    const flightKey = `${businessId}:${input.idempotencyKey}`;
+    const inFlight = this.creating.get(flightKey);
+    if (inFlight) return { charge: (await inFlight).charge, replayed: true };
+    const p = this.createOnce(businessId, input);
+    this.creating.set(flightKey, p);
+    try {
+      return await p;
+    } finally {
+      this.creating.delete(flightKey);
+    }
+  }
+
+  private async createOnce(businessId: string, input: CreateChargeInput) {
     if (input.idempotencyKey) {
       const existing = await this.findByIdempotencyKey(businessId, input.idempotencyKey);
       if (existing) return { charge: toChargeDto(existing), replayed: true };
@@ -203,24 +241,7 @@ export class ChargesService {
     if (charge.status === "PENDING") {
       await this.reconcile(charge);
       charge = await this.load(businessId, chargeId);
-      if (charge.status === "PENDING" && charge.expires_at && new Date(charge.expires_at) < new Date()) {
-        const expired = await this.db.query<{ id: string }>(
-          `UPDATE charges SET status = 'CANCELLED', status_reason = 'expired', updated_at = now()
-           WHERE id = $1 AND status = 'PENDING' RETURNING id`,
-          [charge.id],
-        );
-        if (expired.length) {
-          await this.audit.record({
-            businessId,
-            actor: { type: "system", id: "expiration" },
-            action: "charge.expired",
-            entityType: "charge",
-            entityId: charge.id,
-            details: { expiresAt: charge.expires_at },
-          });
-        }
-        charge = await this.load(businessId, chargeId);
-      }
+      if (await this.expireIfDue(charge)) charge = await this.load(businessId, chargeId);
     }
     const payments = await this.db.query<PaymentRow>(
       "SELECT * FROM payments WHERE charge_id = $1 ORDER BY paid_at ASC",
@@ -287,8 +308,12 @@ export class ChargesService {
       const ors = [`lower(concept) LIKE $${likeIdx}`, `num_ref = $${likeIdx + 1}`, `id::text LIKE $${likeIdx + 2}`];
       params.push(digits || "__", `${term.toLowerCase()}%`);
       if (/^\d+([.,]\d{1,2})?$/.test(term)) {
-        params.push(Math.round(Number(term.replace(",", ".")) * 100));
-        ors.push(`amount_cents = $${params.length}`);
+        const cents = Math.round(Number(term.replace(",", ".")) * 100);
+        // amount_cents es integer de 32 bits: un número mayor no puede coincidir y desbordaría la consulta.
+        if (Number.isSafeInteger(cents) && cents <= 2_147_483_647) {
+          params.push(cents);
+          ors.push(`amount_cents = $${params.length}`);
+        }
       }
       where.push(`(${ors.join(" OR ")})`);
     }
@@ -356,15 +381,22 @@ export class ChargesService {
     );
 
     if (charge.status !== "SUCCEEDED") {
-      const paidEnough = payment.amountCents >= charge.amount_cents;
+      // Se suman todos los pagos del cobro (incluido este): dos pagos parciales pueden completarlo.
+      const [totals] = await q.query<{ total: number }>(
+        "SELECT COALESCE(sum(amount_cents), 0)::int AS total FROM payments WHERE charge_id = $1",
+        [charge.id],
+      );
+      const total = totals?.total ?? 0;
+      const paidEnough = total >= charge.amount_cents;
+      const successReason =
+        total !== charge.amount_cents ? "amount_mismatch" : (flags.find((f) => f !== "amount_mismatch") ?? null);
       await q.query(
-        `UPDATE charges SET status = $2, status_reason = $3, paid_at = COALESCE(paid_at, $4), updated_at = now()
-         WHERE id = $1`,
+        `UPDATE charges SET status = $2, status_reason = $3, paid_at = $4, updated_at = now() WHERE id = $1`,
         [
           charge.id,
           paidEnough ? "SUCCEEDED" : charge.status,
-          paidEnough ? (flags[0] ?? null) : "partial_payment",
-          payment.paidAt,
+          paidEnough ? successReason : "partial_payment",
+          paidEnough ? payment.paidAt : charge.paid_at,
         ],
       );
     }
@@ -384,21 +416,101 @@ export class ChargesService {
     return row ?? null;
   }
 
-  /** Plan B si el webhook no llegó: consulta a Pey los pagos del QR (máximo cada 5 s por cobro). */
-  private async reconcile(charge: ChargeRow): Promise<void> {
-    if (!charge.provider_qr_id || this.provider.name !== charge.provider || this.provider.isSimulated) return;
-    const last = charge.last_reconciled_at ? new Date(charge.last_reconciled_at).getTime() : 0;
-    if (Date.now() - last < RECONCILE_EVERY_MS) return;
-    await this.db.query("UPDATE charges SET last_reconciled_at = now() WHERE id = $1", [charge.id]);
+  /**
+   * Plan B si el webhook no llegó: consulta a Pey los pagos del QR y los registra.
+   * Reclama el turno en la base (UPDATE condicional) para que la app y el barrido no consulten a la vez
+   * el mismo cobro. Si la consulta falla devuelve `failed`: quien llama no debe dar el cobro por vencido.
+   */
+  async reconcile(charge: ChargeRow, minGapMs = RECONCILE_EVERY_MS): Promise<ReconcileResult> {
+    if (!charge.provider_qr_id || this.provider.name !== charge.provider || this.provider.isSimulated) {
+      return { outcome: "skipped" };
+    }
+    const [claimed] = await this.db.query<{ started: Date }>(
+      `UPDATE charges SET last_reconciled_at = now()
+       WHERE id = $1 AND (last_reconciled_at IS NULL OR last_reconciled_at < now() - make_interval(secs => $2::float8))
+       RETURNING last_reconciled_at AS started`,
+      [charge.id, minGapMs / 1000],
+    );
+    if (!claimed) return { outcome: "skipped" };
     let payments: ProviderPayment[];
     try {
       payments = await this.provider.listPaidPayments(charge.provider_qr_id);
-    } catch {
-      return; // La conciliación es oportunista; el webhook sigue siendo la fuente principal.
+    } catch (err) {
+      const d = (err as { details?: { status?: number; type?: string; requestId?: string } }).details ?? {};
+      // Solo identificadores y códigos de Pey: nunca cabeceras, cuerpo ni la API key.
+      this.log?.warn(
+        { chargeId: charge.id, peyStatus: d.status, peyType: d.type, peyRequestId: d.requestId },
+        "No se pudo consultar a Pey; el cobro no se da por vencido",
+      );
+      return { outcome: "failed", rateLimited: d.status === 429 || d.type === "CALL_LIMIT_REACHED" };
     }
+    let recorded = 0;
     for (const p of payments) {
-      await this.db.tx((q) => this.recordPayment(q, charge.id, p, charge.provider));
+      const r = await this.db.tx((q) => this.recordPayment(q, charge.id, p, charge.provider));
+      if (r === "recorded") recorded += 1;
     }
+    await this.db.query("UPDATE charges SET last_verified_at = $2 WHERE id = $1", [charge.id, claimed.started]);
+    return { outcome: "verified", recorded };
+  }
+
+  /**
+   * Vence un cobro PENDING cuyo plazo pasó. Un cobro real solo vence si Pey respondió a una consulta
+   * iniciada después del vencimiento, o si pasó el tope de gracia sin poder preguntar.
+   */
+  async expireIfDue(charge: ChargeRow): Promise<boolean> {
+    if (charge.status !== "PENDING" || !charge.expires_at) return false;
+    const rows = await this.db.query<{ id: string; status_reason: string }>(
+      `UPDATE charges SET status = 'CANCELLED', updated_at = now(),
+         status_reason = CASE WHEN is_simulated OR provider <> 'pey' OR last_verified_at >= expires_at
+                              THEN 'expired' ELSE 'expired_unverified' END
+       WHERE id = $1 AND status = 'PENDING' AND expires_at < now()
+         AND (is_simulated OR provider <> 'pey' OR last_verified_at >= expires_at
+              OR expires_at < now() - make_interval(secs => $2::float8))
+       RETURNING id, status_reason`,
+      [charge.id, UNVERIFIED_EXPIRY_GRACE_SECONDS],
+    );
+    if (!rows.length) return false;
+    const reason = rows[0]!.status_reason;
+    if (reason === "expired_unverified") {
+      this.log?.warn({ chargeId: charge.id }, "Cobro vencido sin poder verificar con Pey; el barrido sigue consultando");
+    }
+    await this.audit.record({
+      businessId: charge.business_id,
+      actor: { type: "system", id: "expiration" },
+      action: "charge.expired",
+      entityType: "charge",
+      entityId: charge.id,
+      details: { expiresAt: charge.expires_at, reason },
+    });
+    return true;
+  }
+
+  /** Consulta a Pey y aplica el vencimiento. Lo usa el barrido. */
+  async reconcileAndExpire(charge: ChargeRow, minGapMs: number): Promise<ReconcileResult> {
+    const result = await this.reconcile(charge, minGapMs);
+    const fresh = await this.findById(charge.id);
+    if (fresh) await this.expireIfDue(fresh);
+    return result;
+  }
+
+  /**
+   * Cobros reales que el barrido debe preguntar a Pey: abiertos (PENDING) o cancelados/vencidos hace menos
+   * de `lookbackSeconds` sin ningún pago. Cada cobro espera entre consultas la cuarta parte de su edad,
+   * entre 60 s y 1 h, y los menos consultados van primero (rotación).
+   */
+  async sweepCandidates(limit: number, lookbackSeconds: number): Promise<ChargeRow[]> {
+    return this.db.query<ChargeRow>(
+      `SELECT c.* FROM charges c
+       WHERE c.provider = 'pey' AND NOT c.is_simulated AND c.provider_qr_id IS NOT NULL
+         AND (c.status = 'PENDING'
+              OR (c.status = 'CANCELLED' AND c.updated_at >= now() - make_interval(secs => $2::float8)
+                  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.charge_id = c.id)))
+         AND (c.last_reconciled_at IS NULL OR c.last_reconciled_at <=
+              now() - make_interval(secs => LEAST(GREATEST(extract(epoch FROM now() - c.created_at) / 4, 60), 3600)))
+       ORDER BY c.last_reconciled_at ASC NULLS FIRST, c.created_at ASC
+       LIMIT $1`,
+      [limit, lookbackSeconds],
+    );
   }
 
   private async load(businessId: string, chargeId: string): Promise<ChargeRow> {
