@@ -17,7 +17,7 @@ flutter run --flavor production -t lib/main_production.dart \
   --dart-define=API_BASE_URL=https://api.tu-dominio.mx
 ```
 
-Sin `API_BASE_URL` la app usa `http://10.0.2.2:8080` en el emulador de Android y `http://localhost:8080` en lo demás. HTTP sin cifrar solo se permite en compilaciones de depuración de Android y hacia la red local en iOS.
+En desarrollo, sin `API_BASE_URL` la app usa `http://10.0.2.2:8080` en el emulador de Android y `http://localhost:8080` en lo demás. Una compilación `--release` sin una URL `https://` válida no abre: muestra el problema en pantalla. HTTP sin cifrar solo se permite en compilaciones de depuración de Android y hacia la red local en iOS.
 
 Pruebas y análisis:
 

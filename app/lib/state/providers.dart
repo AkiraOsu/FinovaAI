@@ -7,6 +7,7 @@ import 'package:finova_ai/core/storage/token_storage.dart';
 import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/data/repositories.dart';
 import 'package:finova_ai/data/smart_models.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -37,8 +38,21 @@ final goalsRepositoryProvider = Provider<GoalsRepository>(
   (ref) => GoalsRepository(ref.watch(apiClientProvider)),
 );
 
+/// Reintento automático de las consultas: dos veces y solo si el error puede
+/// resolverse solo. Las pantallas muestran el error mientras tanto.
+Duration? retryTransient(int count, Object error) =>
+    error is ApiException && error.isTransient && count < 2
+    ? Duration(seconds: 2 * (count + 1))
+    : null;
+
+/// `true` mientras el servidor tarda en responder (puede estar arrancando).
+final slowServerProvider = Provider<ValueListenable<bool>>(
+  (ref) => ref.watch(apiClientProvider).slow,
+);
+
 /// Modo de pagos del backend. Mientras `isSimulation` sea true, la app
-/// muestra la franja "SIMULACIÓN".
+/// muestra la franja "SIMULACIÓN". Puede cambiar con la app abierta: se
+/// vuelve a pedir al volver a la app y antes de confirmar cada cobro.
 final serverConfigProvider = FutureProvider<ServerConfig>(
   (ref) => ref.watch(authRepositoryProvider).config(),
 );
@@ -49,11 +63,14 @@ enum SessionStatus { loading, offline, signedOut, needsBusiness, ready }
 
 @immutable
 class SessionState {
-  const new(this.status, {this.user, this.business});
+  const new(this.status, {this.user, this.business, this.expired = false});
 
   final SessionStatus status;
   final AppUser? user;
   final Business? business;
+
+  /// La sesión terminó sin que el usuario la cerrara.
+  final bool expired;
 }
 
 class SessionController extends Notifier<SessionState> {
@@ -62,7 +79,7 @@ class SessionController extends Notifier<SessionState> {
   @override
   SessionState build() {
     ref.read(apiClientProvider).onSessionExpired = () {
-      state = const SessionState(SessionStatus.signedOut);
+      state = const SessionState(SessionStatus.signedOut, expired: true);
     };
     unawaited(Future.microtask(bootstrap));
     return const SessionState(SessionStatus.loading);
@@ -74,27 +91,34 @@ class SessionController extends Notifier<SessionState> {
     try {
       final restored = await _auth.restore();
       if (!restored) {
-        state = const SessionState(SessionStatus.signedOut);
+        // `onSessionExpired` ya la marcó como terminada si el backend la
+        // rechazó; aquí solo falta el caso de no tener sesión.
+        if (state.status != SessionStatus.signedOut) {
+          state = const SessionState(SessionStatus.signedOut);
+        }
         return;
       }
       await _loadProfile();
-    } on ApiException catch (e) {
-      state = SessionState(
-        e.code == 'NETWORK_ERROR'
-            ? SessionStatus.offline
-            : SessionStatus.signedOut,
-      );
+    } on Exception catch (e) {
+      _failed(e);
     }
+  }
+
+  /// Solo un 401 termina la sesión. Cualquier otro fallo se puede reintentar.
+  void _failed(Exception e) {
+    state = e is ApiException && e.isUnauthorized
+        ? const SessionState(SessionStatus.signedOut, expired: true)
+        : const SessionState(SessionStatus.offline);
   }
 
   Future<void> login(String email, String password) async {
     await _auth.login(email, password);
-    await _loadProfile();
+    await _enter();
   }
 
   Future<void> register(String name, String email, String password) async {
     await _auth.register(fullName: name, email: email, password: password);
-    await _loadProfile();
+    await _enter();
   }
 
   Future<void> saveBusiness({
@@ -117,6 +141,16 @@ class SessionController extends Notifier<SessionState> {
   Future<void> logout() async {
     await _auth.logout();
     state = const SessionState(SessionStatus.signedOut);
+  }
+
+  /// La cuenta ya existe y hay sesión. Si falla la carga del perfil se pasa a
+  /// la pantalla de reintento, para no pedir otra vez el registro.
+  Future<void> _enter() async {
+    try {
+      await _loadProfile();
+    } on Exception catch (e) {
+      _failed(e);
+    }
   }
 
   Future<void> _loadProfile() async {
@@ -164,10 +198,21 @@ final overviewProvider = FutureProvider.autoDispose<Overview>(
   (ref) => ref.watch(insightsRepositoryProvider).overview(),
 );
 
-final recentChargesProvider = FutureProvider.autoDispose<List<Charge>>(
-  (ref) async =>
-      (await ref.watch(chargesRepositoryProvider).list(limit: 5)).items,
-);
+/// Últimos cobros. Los pendientes se consultan en detalle porque el backend
+/// solo aplica el vencimiento (y busca el pago en Pey) al pedir el detalle.
+final recentChargesProvider = FutureProvider.autoDispose<List<Charge>>((
+  ref,
+) async {
+  final repo = ref.watch(chargesRepositoryProvider);
+  final items = (await repo.list(limit: 5)).items;
+  final settled = await repo.settle(items);
+  final changed = [
+    for (final (i, c) in settled.indexed)
+      if (c.status != items[i].status) c,
+  ];
+  if (changed.isNotEmpty && ref.mounted) ref.invalidate(overviewProvider);
+  return settled;
+});
 
 final statsReportProvider = FutureProvider.autoDispose
     .family<StatsReport, String>(
@@ -191,12 +236,35 @@ final recentConceptsProvider = FutureProvider.autoDispose<List<String>>(
   (ref) => ref.watch(chargesRepositoryProvider).recentConcepts(),
 );
 
-/// Refresca el dashboard, el pulso y las metas después de registrar una
-/// venta o cambiar una meta.
-void refreshSalesData(WidgetRef ref) {
-  ref
+/// Cambia cuando hay ventas o cobros nuevos. El historial guarda su propia
+/// lista paginada y la vuelve a pedir cuando este número cambia.
+class SalesRevision extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+final salesRevisionProvider = NotifierProvider<SalesRevision, int>(
+  SalesRevision.new,
+);
+
+/// Refresca todo lo que muestra ventas: inicio, historial, detalle, metas y
+/// estadísticas. Recibe el contenedor porque a veces corre después de que la
+/// pantalla que la pidió ya se cerró.
+void refreshSalesData(ProviderContainer container) {
+  container
     ..invalidate(overviewProvider)
     ..invalidate(recentChargesProvider)
     ..invalidate(pulseProvider)
-    ..invalidate(goalsProvider);
+    ..invalidate(goalsProvider)
+    ..invalidate(recentConceptsProvider)
+    ..invalidate(chargeDetailProvider)
+    ..invalidate(statsReportProvider)
+    ..read(salesRevisionProvider.notifier).bump();
+}
+
+extension SalesRefresh on WidgetRef {
+  void refreshSales() =>
+      refreshSalesData(ProviderScope.containerOf(context, listen: false));
 }

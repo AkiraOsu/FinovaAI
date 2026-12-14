@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:finova_ai/core/network/api_client.dart';
+import 'package:finova_ai/core/network/api_exception.dart';
 import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/data/smart_models.dart';
 import 'package:flutter/foundation.dart';
@@ -55,8 +58,9 @@ class AuthRepository {
     ),
   );
 
-  /// Devuelve el token de prueba solo cuando el backend corre en desarrollo.
-  Future<({String message, String? devToken})> forgotPassword(
+  /// `canDeliver` es false cuando el servidor no tiene envío de correos: el
+  /// código nunca va a llegar. `devToken` solo llega en desarrollo.
+  Future<({String message, String? devToken, bool canDeliver})> forgotPassword(
     String email,
   ) async {
     final j = await _api.post(
@@ -66,6 +70,7 @@ class AuthRepository {
     return (
       message: j['message'] as String? ?? '',
       devToken: j['devResetToken'] as String?,
+      canDeliver: j['emailDelivery'] != 'not_configured',
     );
   }
 
@@ -74,16 +79,20 @@ class AuthRepository {
     body: {'token': token, 'password': password},
   );
 
+  /// Primero se borra la sesión del dispositivo, aunque no haya red. El aviso
+  /// al backend va aparte: si no llega, el código de sesión vence solo.
   Future<void> logout() async {
-    final refresh = await _api.storage.readRefreshToken();
-    if (refresh != null) {
-      try {
-        await _api.post('/v1/auth/logout', body: {'refreshToken': refresh});
-      } on Exception {
-        // Si no hay red, la sesión local se borra de todos modos.
-      }
-    }
+    final refresh = await _api.readRefreshToken();
     await _api.clearSession();
+    if (refresh != null) unawaited(_revoke(refresh));
+  }
+
+  Future<void> _revoke(String refreshToken) async {
+    try {
+      await _api.post('/v1/auth/logout', body: {'refreshToken': refreshToken});
+    } on ApiException {
+      // Sin red no se puede avisar; la sesión local ya se borró.
+    }
   }
 }
 
@@ -149,8 +158,41 @@ class ChargesRepository {
       ((await _api.get('/v1/charges/concepts'))['items'] as List? ?? const [])
           .cast<String>();
 
-  Future<Charge> get(String id) async =>
-      Charge.fromJson(await _api.get('/v1/charges/$id'));
+  /// Detalle de un cobro. En el backend también busca pagos nuevos en Pey y
+  /// aplica el vencimiento. Con `polling` el límite de espera es corto, para
+  /// avisar pronto si se perdió la conexión.
+  Future<Charge> get(String id, {bool polling = false}) async =>
+      Charge.fromJson(
+        await _api.get(
+          '/v1/charges/$id',
+          timeout: polling ? const Duration(seconds: 25) : null,
+          background: polling,
+        ),
+      );
+
+  /// Consulta uno por uno los cobros que siguen pendientes. El backend solo
+  /// vence un cobro o busca su pago cuando alguien pide el detalle.
+  Future<List<Charge>> settle(
+    List<Charge> items, {
+    bool onlyOverdue = false,
+    int max = 10,
+  }) async {
+    final now = DateTime.now();
+    final ids = items
+        .where((c) => c.isPending)
+        .where((c) => !onlyOverdue || (c.expiresAt?.isBefore(now) ?? false))
+        .take(max)
+        .map((c) => c.id)
+        .toSet();
+    if (ids.isEmpty) return items;
+    return await Future.wait([
+      for (final c in items)
+        if (ids.contains(c.id))
+          get(c.id, polling: true).onError<Exception>((_, _) => c)
+        else
+          Future.syncValue(c),
+    ]);
+  }
 
   Future<Charge> cancel(String id) async =>
       Charge.fromJson(await _api.post('/v1/charges/$id/cancel'));
@@ -185,6 +227,19 @@ class ChargesRepository {
   }
 }
 
+/// Historial que acepta el backend: hasta 20 mensajes de 2,000 caracteres.
+/// Los avisos de error de la app no forman parte de la conversación.
+List<Json> assistantHistory(List<AssistantMessage> messages) {
+  final valid = messages.where((m) => m.source != 'error').toList();
+  return [
+    for (final m in valid.skip(valid.length > 20 ? valid.length - 20 : 0))
+      {
+        'role': m.role,
+        'content': m.text.length > 2000 ? m.text.substring(0, 2000) : m.text,
+      },
+  ];
+}
+
 class InsightsRepository {
   new(this._api);
 
@@ -212,10 +267,7 @@ class InsightsRepository {
   ) async {
     final j = await _api.post(
       '/v1/assistant/messages',
-      body: {
-        'question': question,
-        'history': history.map((m) => m.toHistory()).toList(),
-      },
+      body: {'question': question, 'history': assistantHistory(history)},
     );
     return AssistantMessage(
       role: 'assistant',

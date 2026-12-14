@@ -12,7 +12,7 @@ abstract final class FinovaPalette {
   static const mintDeep = Color(0xFF0B8A63);
   static const canvasLight = Color(0xFFF3F4F7);
   static const white = Color(0xFFFFFFFF);
-  static const mutedLight = Color(0xFF6B7280);
+  static const mutedLight = Color(0xFF5B6472);
   static const lineLight = Color(0xFFECEEF2);
 
   // Midnight (oscuro)
@@ -29,6 +29,12 @@ abstract final class FinovaPalette {
   static const amberSoft = Color(0xFFFEF3C7);
   static const red = Color(0xFFE5484D);
   static const redSoft = Color(0xFFFDE8E8);
+
+  // Estados como texto en claro: contraste de 4.5:1 o más sobre blanco y
+  // sobre su fondo suave.
+  static const mintText = Color(0xFF086B4C);
+  static const amberText = Color(0xFF92400E);
+  static const redText = Color(0xFFB42318);
 }
 
 /// Espaciado en múltiplos de 4.
@@ -79,6 +85,9 @@ class FinovaColors extends ThemeExtension<FinovaColors> {
     required this.warningSoft,
     required this.danger,
     required this.dangerSoft,
+    required this.positiveText,
+    required this.warningText,
+    required this.dangerText,
   });
 
   final Color canvas;
@@ -99,6 +108,11 @@ class FinovaColors extends ThemeExtension<FinovaColors> {
   final Color danger;
   final Color dangerSoft;
 
+  /// Versiones legibles para texto de los colores de estado.
+  final Color positiveText;
+  final Color warningText;
+  final Color dangerText;
+
   static const light = FinovaColors(
     canvas: FinovaPalette.canvasLight,
     card: FinovaPalette.white,
@@ -110,11 +124,14 @@ class FinovaColors extends ThemeExtension<FinovaColors> {
     line: FinovaPalette.lineLight,
     positive: FinovaPalette.mint,
     positiveSoft: FinovaPalette.mintSoft,
-    onPositive: FinovaPalette.white,
+    onPositive: FinovaPalette.ink,
     warning: FinovaPalette.amber,
     warningSoft: FinovaPalette.amberSoft,
     danger: FinovaPalette.red,
     dangerSoft: FinovaPalette.redSoft,
+    positiveText: FinovaPalette.mintText,
+    warningText: FinovaPalette.amberText,
+    dangerText: FinovaPalette.redText,
   );
 
   static const dark = FinovaColors(
@@ -133,6 +150,9 @@ class FinovaColors extends ThemeExtension<FinovaColors> {
     warningSoft: Color(0xFF2B2110),
     danger: Color(0xFFFF6B6B),
     dangerSoft: Color(0xFF2E1414),
+    positiveText: FinovaPalette.positiveDark,
+    warningText: FinovaPalette.amber,
+    dangerText: Color(0xFFFF6B6B),
   );
 
   @override
@@ -152,6 +172,9 @@ class FinovaColors extends ThemeExtension<FinovaColors> {
     warningSoft: warningSoft,
     danger: danger,
     dangerSoft: dangerSoft,
+    positiveText: positiveText,
+    warningText: warningText,
+    dangerText: dangerText,
   );
 
   @override
@@ -174,6 +197,9 @@ class FinovaColors extends ThemeExtension<FinovaColors> {
       warningSoft: l(warningSoft, other.warningSoft),
       danger: l(danger, other.danger),
       dangerSoft: l(dangerSoft, other.dangerSoft),
+      positiveText: l(positiveText, other.positiveText),
+      warningText: l(warningText, other.warningText),
+      dangerText: l(dangerText, other.dangerText),
     );
   }
 }

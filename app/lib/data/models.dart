@@ -2,6 +2,7 @@
 /// centavos (enteros) para evitar errores de redondeo.
 library;
 
+import 'package:finova_ai/core/utils/formatters.dart';
 import 'package:finova_ai/data/smart_models.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -176,7 +177,29 @@ class Charge {
   bool get isPending => status == ChargeStatus.pending;
 
   bool get isExpired =>
-      status == ChargeStatus.cancelled && statusReason == 'expired';
+      status == ChargeStatus.cancelled &&
+      (statusReason == 'expired' || isUnverified);
+
+  /// Venció sin que Pey contestara si hubo pago. Un pago tardío todavía puede
+  /// cambiarlo a pagado.
+  bool get isUnverified => statusReason == 'expired_unverified';
+
+  /// Dinero que el proveedor confirmó para este cobro.
+  int get receivedCents => payments.fold(0, (sum, p) => sum + p.amountCents);
+
+  /// Llegó dinero, pero menos que el monto: el backend no lo da por pagado.
+  bool get isPartial =>
+      status != ChargeStatus.succeeded &&
+      (receivedCents > 0 || statusReason == 'partial_payment');
+
+  int get missingCents =>
+      receivedCents >= amountCents ? 0 : amountCents - receivedCents;
+
+  /// Dinero recibido de más en un cobro pagado (pago repetido o mayor).
+  int get surplusCents =>
+      status == ChargeStatus.succeeded && receivedCents > amountCents
+      ? receivedCents - amountCents
+      : 0;
 
   /// Estado en palabras. Pey solo documenta PENDING y PAID: "expirada" es el
   /// vencimiento del QR que FINOVA define al crearlo.
@@ -192,12 +215,21 @@ class Charge {
 
   /// Texto del motivo de estado para el usuario.
   String? get reasonLabel => switch (statusReason) {
+    _ when isPartial && receivedCents > 0 =>
+      'Pago parcial: recibiste ${formatMxn(receivedCents)} de '
+          '${formatMxn(amountCents)}. Faltan ${formatMxn(missingCents)}'
+          '${isPending ? '' : '; cóbralos con un cobro nuevo'}',
     'expired' => 'El QR venció sin recibir pago',
+    'expired_unverified' =>
+      'El QR venció y no pudimos confirmar con Pey si llegó un pago',
     'cancelled_by_user' => 'Cancelado por ti',
     'partial_payment' => 'Pago parcial recibido',
     'amount_mismatch' => 'El monto pagado no coincide',
-    'paid_after_cancel' => 'Pagado después de cancelar',
-    _ => null,
+    'paid_after_cancel' => 'Pagado después de cancelar o de vencer',
+    'extra_payment' => 'Llegó más de un pago',
+    null => null,
+    // Un motivo nuevo del backend que esta versión de la app no conoce.
+    _ => 'Sin más detalles por ahora',
   };
 }
 
@@ -387,6 +419,4 @@ class AssistantMessage {
   final String? source;
 
   bool get isUser => role == 'user';
-
-  Json toHistory() => {'role': role, 'content': text};
 }

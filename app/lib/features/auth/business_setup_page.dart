@@ -77,7 +77,7 @@ class _BusinessSetupState extends ConsumerState<BusinessSetupPage> {
           ? 'Datos del negocio'
           : 'Hola${user == null ? '' : ', ${user.firstName}'}',
       subtitle: widget.editing
-          ? 'Actualiza la información que aparece en tus cobros.'
+          ? 'Actualiza los datos de tu negocio.'
           : 'Cuéntanos de tu negocio para empezar a cobrar.',
       action: BusyButton(
         label: widget.editing ? 'Guardar' : 'Continuar',
@@ -129,9 +129,8 @@ class _BusinessSetupState extends ConsumerState<BusinessSetupPage> {
               ),
               const SizedBox(height: Space.sm),
               Text(
-                'FINOVA no verifica el RFC con el SAT todavía. La '
-                'verificación de identidad se habilitará con el proveedor '
-                'de pagos.',
+                'El RFC es opcional. FINOVA solo revisa que tenga el formato '
+                'correcto; no lo consulta con el SAT.',
                 style: context.text.bodySmall,
               ),
             ],

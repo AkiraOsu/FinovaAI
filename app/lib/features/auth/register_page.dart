@@ -1,6 +1,7 @@
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
 import 'package:finova_ai/features/auth/auth_widgets.dart';
+import 'package:finova_ai/features/legal/privacy_page.dart';
 import 'package:finova_ai/router/app_router.dart';
 import 'package:finova_ai/state/providers.dart';
 import 'package:flutter/services.dart';
@@ -49,15 +50,26 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
   Widget build(BuildContext context) {
     return AuthScaffold(
       title: 'Crea tu cuenta',
-      subtitle: 'Empieza a cobrar con CoDi en minutos.',
+      subtitle: 'Registra tu negocio para generar cobros con QR.',
       action: BusyButton(
         label: 'Crear cuenta',
         busy: _busy,
         onPressed: _submit,
       ),
-      footer: TextButton(
-        onPressed: () => context.pushReplacement(Routes.login),
-        child: const Text('¿Ya tienes cuenta? Inicia sesión'),
+      footer: Column(
+        children: [
+          TextButton(
+            onPressed: () => context.pushReplacement(Routes.login),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            child: const Text('¿Ya tienes cuenta? Inicia sesión'),
+          ),
+          Text(
+            'Antes de crear tu cuenta, lee cómo usamos tus datos.',
+            textAlign: TextAlign.center,
+            style: context.text.bodySmall,
+          ),
+          const PrivacyLink(),
+        ],
       ),
       children: [
         Form(

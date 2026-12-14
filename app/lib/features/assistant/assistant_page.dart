@@ -1,4 +1,3 @@
-import 'package:finova_ai/core/network/api_exception.dart';
 import 'package:finova_ai/core/utils/formatters.dart';
 import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/data/smart_models.dart';
@@ -18,12 +17,22 @@ const _suggestions = [
   'Compara esta semana con la pasada',
 ];
 
+/// La conversación incluye ventas del negocio: se borra al cambiar de cuenta.
+final _userIdProvider = Provider<String?>(
+  (ref) => ref.watch(sessionProvider.select((s) => s.user?.id)),
+);
+
 /// Propuestas que el comerciante ya confirmó en esta sesión.
 class ConfirmedProposals extends Notifier<Set<String>> {
   @override
-  Set<String> build() => const {};
+  Set<String> build() {
+    ref.watch(_userIdProvider);
+    return const {};
+  }
 
-  void add(String id) => state = {...state, id};
+  void add(String id) {
+    if (ref.mounted) state = {...state, id};
+  }
 }
 
 final confirmedProposalsProvider =
@@ -32,7 +41,11 @@ final confirmedProposalsProvider =
 /// Conversación de la sesión actual con el asistente.
 class AssistantController extends Notifier<List<AssistantMessage>> {
   @override
-  List<AssistantMessage> build() => const [];
+  List<AssistantMessage> build() {
+    ref.watch(_userIdProvider);
+    _busy = false;
+    return const [];
+  }
 
   bool _busy = false;
   bool get busy => _busy;
@@ -45,22 +58,24 @@ class AssistantController extends Notifier<List<AssistantMessage>> {
     state = [...state, AssistantMessage(role: 'user', text: q)];
     try {
       final reply = await ref.read(insightsRepositoryProvider).ask(q, history);
+      // "Nueva conversación" o cerrar sesión descartan la respuesta en curso.
+      if (!ref.mounted) return;
       state = [...state, reply];
     } on Exception catch (e) {
-      final reason = e is ApiException
-          ? e.message
-          : 'Algo salió mal. Intenta de nuevo.';
+      if (!ref.mounted) return;
       state = [
         ...state,
         AssistantMessage(
           role: 'assistant',
-          text: 'No pude responder: $reason',
+          text: 'No pude responder. ${errorMessage(e)}',
           source: 'error',
         ),
       ];
     } finally {
-      _busy = false;
-      ref.notifyListeners();
+      if (ref.mounted) {
+        _busy = false;
+        ref.notifyListeners();
+      }
     }
   }
 }
@@ -274,8 +289,7 @@ class _Bubble extends StatelessWidget {
             if (message.source == 'rules') ...[
               const SizedBox(height: Space.sm),
               Text(
-                'Asistente básico (sin IA): el servidor no tiene credenciales '
-                'de Claude configuradas.',
+                'Respuesta automática sin IA, calculada con tus cobros.',
                 style: context.text.labelSmall,
               ),
             ],
@@ -389,23 +403,25 @@ class _ProposalCardState extends ConsumerState<_ProposalCard> {
     if (_busy) return;
     setState(() => _busy = true);
     final p = widget.proposal;
+    // La tarjeta puede salir de la pantalla mientras el servidor responde.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final confirmed = ref.read(confirmedProposalsProvider.notifier);
     try {
       switch (p) {
         case ChargeProposal():
           final created = await confirmAndCreateCharge(
             context,
-            ref,
             amountCents: p.amountCents,
             concept: p.concept,
             idempotencyKey: p.id,
             proposalId: p.id,
             replaceRoute: false,
           );
-          if (created) ref.read(confirmedProposalsProvider.notifier).add(p.id);
+          if (created) confirmed.add(p.id);
         case GoalProposal():
           await ref.read(goalsRepositoryProvider).set(p.period, p.targetCents);
-          refreshSalesData(ref);
-          ref.read(confirmedProposalsProvider.notifier).add(p.id);
+          refreshSalesData(container);
+          confirmed.add(p.id);
       }
     } on Exception catch (e) {
       if (mounted) showError(context, e);

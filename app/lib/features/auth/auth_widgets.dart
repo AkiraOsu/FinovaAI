@@ -23,6 +23,18 @@ class AuthScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Con letra grande o pantalla baja, el botón va dentro del contenido: fijo
+    // abajo taparía el formulario.
+    final media = MediaQuery.of(context);
+    final tight =
+        media.size.height - media.viewInsets.vertical < 480 ||
+        media.textScaler.scale(10) > 15;
+    final actions = Column(
+      children: [
+        action,
+        if (footer != null) ...[const SizedBox(height: Space.md), footer!],
+      ],
+    );
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: showBack,
@@ -52,26 +64,24 @@ class AuthScaffold extends StatelessWidget {
                   ),
                   const SizedBox(height: Space.xxl),
                   ...children,
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.xxl,
-                Space.sm,
-                Space.xxl,
-                Space.lg,
-              ),
-              child: Column(
-                children: [
-                  action,
-                  if (footer != null) ...[
-                    const SizedBox(height: Space.md),
-                    footer!,
+                  if (tight) ...[
+                    const SizedBox(height: Space.xl),
+                    actions,
+                    const SizedBox(height: Space.lg),
                   ],
                 ],
               ),
             ),
+            if (!tight)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.xxl,
+                  Space.sm,
+                  Space.xxl,
+                  Space.lg,
+                ),
+                child: actions,
+              ),
           ],
         ),
       ),
@@ -102,7 +112,7 @@ class BusyButton extends StatelessWidget {
               height: 22,
               child: CircularProgressIndicator(
                 strokeWidth: 2.4,
-                color: Colors.white,
+                semanticsLabel: 'Espera un momento',
               ),
             )
           : Text(label),

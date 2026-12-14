@@ -45,6 +45,7 @@ class FinovaLogo extends StatelessWidget {
     if (!showName) return mark;
     return Semantics(
       label: 'FINOVA AI',
+      excludeSemantics: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -119,24 +120,23 @@ class SimulationBanner extends StatelessWidget {
           vertical: compact ? 6 : Space.sm,
         ),
         color: c.warningSoft,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.science_outlined, size: 16, color: c.warning),
-            const SizedBox(width: Space.sm),
-            Flexible(
-              child: Text(
-                'SIMULACIÓN · Los cobros no mueven dinero real',
-                style: context.text.labelMedium?.copyWith(
-                  color: Theme.of(context).brightness == Brightness.dark
-                      ? c.warning
-                      : const Color(0xFF92400E),
-                  fontWeight: FontWeight.w700,
+        child: ExcludeSemantics(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.science_outlined, size: 16, color: c.warningText),
+              const SizedBox(width: Space.sm),
+              Flexible(
+                child: Text(
+                  'SIMULACIÓN · Los cobros no mueven dinero real',
+                  style: context.text.labelMedium?.copyWith(
+                    color: c.warningText,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                overflow: TextOverflow.ellipsis,
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -149,16 +149,16 @@ class StatusChip extends StatelessWidget {
 
   final ChargeStatus status;
 
-  /// Motivo del estado: con `expired` se muestra "Expirado".
+  /// Motivo del estado. Uno desconocido muestra solo el estado.
   final String? reason;
 
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
     final (bg, fg) = switch (status) {
-      ChargeStatus.succeeded => (c.positiveSoft, c.positive),
-      ChargeStatus.pending => (c.warningSoft, c.warning),
-      ChargeStatus.failed => (c.dangerSoft, c.danger),
+      ChargeStatus.succeeded => (c.positiveSoft, c.positiveText),
+      ChargeStatus.pending => (c.warningSoft, c.warningText),
+      ChargeStatus.failed => (c.dangerSoft, c.dangerText),
       ChargeStatus.cancelled => (c.cardAlt, c.muted),
     };
     return Container(
@@ -168,7 +168,12 @@ class StatusChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.pill),
       ),
       child: Text(
-        reason == 'expired' ? 'Expirado' : status.label,
+        switch (reason) {
+          'expired' => 'Expirado',
+          'expired_unverified' => 'Por verificar',
+          'partial_payment' => 'Pago parcial',
+          _ => status.label,
+        },
         style: context.text.labelSmall?.copyWith(
           color: fg,
           fontWeight: FontWeight.w700,
@@ -198,23 +203,30 @@ class AmountText extends StatelessWidget {
     final base = style ?? context.text.displayMedium!;
     final text = prefix + formatMxn(cents);
     final dot = text.lastIndexOf('.');
-    return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(text: dot < 0 ? text : text.substring(0, dot)),
-          if (dot >= 0)
-            TextSpan(
-              text: text.substring(dot),
-              style: TextStyle(
-                color: centsColor ?? base.color?.withValues(alpha: 0.45),
+    // Si no cabe (pantalla angosta o letra grande) se encoge: un monto
+    // cortado se lee como otra cantidad.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: dot < 0 ? text : text.substring(0, dot)),
+            if (dot >= 0)
+              TextSpan(
+                text: text.substring(dot),
+                style: TextStyle(
+                  color: centsColor ?? base.color?.withValues(alpha: 0.65),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
+        style: base.copyWith(
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+        maxLines: 1,
+        softWrap: false,
       ),
-      style: base.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-      maxLines: 1,
-      overflow: TextOverflow.fade,
-      softWrap: false,
     );
   }
 }
@@ -317,7 +329,7 @@ class EmptyState extends StatelessWidget {
             const SizedBox(height: Space.lg),
             FilledButton(
               onPressed: onAction,
-              style: FilledButton.styleFrom(minimumSize: const Size(180, 46)),
+              style: FilledButton.styleFrom(minimumSize: const Size(180, 48)),
               child: Text(actionLabel!),
             ),
           ],
@@ -336,9 +348,7 @@ class ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final message = error is ApiException
-        ? (error as ApiException).message
-        : 'Algo salió mal. Intenta de nuevo.';
+    final message = errorMessage(error);
     final c = context.finova;
     return Padding(
       padding: const EdgeInsets.all(Space.xxl),
@@ -356,7 +366,7 @@ class ErrorView extends StatelessWidget {
             const SizedBox(height: Space.md),
             OutlinedButton(
               onPressed: onRetry,
-              style: OutlinedButton.styleFrom(minimumSize: const Size(160, 44)),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(160, 48)),
               child: const Text('Reintentar'),
             ),
           ],
@@ -448,7 +458,7 @@ class ChargeTile extends StatelessWidget {
                 Text(
                   '${ok ? '+' : ''}${formatMxn(charge.amountCents)}',
                   style: context.text.titleSmall?.copyWith(
-                    color: ok ? c.positive : c.text,
+                    color: ok ? c.positiveText : c.text,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -465,10 +475,80 @@ class ChargeTile extends StatelessWidget {
 
 /// Muestra un error de la API en un SnackBar.
 void showError(BuildContext context, Object error) {
-  final message = error is ApiException
-      ? error.message
-      : 'Algo salió mal. Intenta de nuevo.';
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+    ..showSnackBar(
+      SnackBar(
+        content: Text(errorMessage(error)),
+        duration: const Duration(seconds: 8),
+        showCloseIcon: true,
+      ),
+    );
+}
+
+/// Texto para el usuario: nunca muestra la excepción cruda.
+String errorMessage(Object error) =>
+    error is ApiException ? error.message : 'Algo salió mal. Intenta de nuevo.';
+
+/// Aviso dentro de la pantalla. Los SnackBar quedan tapados por las hojas
+/// inferiores, y lo importante de un cobro no debe desaparecer solo.
+class NoticeBox extends StatelessWidget {
+  const new(
+    this.message, {
+    super.key,
+    this.icon = Icons.info_outline_rounded,
+    this.danger = false,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final String message;
+  final IconData icon;
+  final bool danger;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.finova;
+    final fg = danger ? c.dangerText : c.warningText;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.all(Space.md),
+        decoration: BoxDecoration(
+          color: danger ? c.dangerSoft : c.warningSoft,
+          borderRadius: BorderRadius.circular(Radii.md),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: fg),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message,
+                    style: context.text.bodyMedium?.copyWith(color: fg),
+                  ),
+                  if (actionLabel != null)
+                    TextButton(
+                      onPressed: onAction,
+                      style: TextButton.styleFrom(
+                        foregroundColor: fg,
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(48, 48),
+                      ),
+                      child: Text(actionLabel!),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

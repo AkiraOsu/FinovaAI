@@ -1,5 +1,6 @@
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
+import 'package:finova_ai/features/legal/privacy_page.dart';
 import 'package:finova_ai/router/app_router.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,36 +14,49 @@ class WelcomePage extends StatelessWidget {
     final c = context.finova;
     return Scaffold(
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(Space.xxl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const FinovaLogo(),
-              const Spacer(),
-              const _HeroIllustration(),
-              const Spacer(),
-              Text(
-                'Tu negocio, más\nclaro cada día.',
-                style: context.text.displaySmall,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.all(Space.xxl),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: constraints.maxHeight - Space.xxl * 2,
               ),
-              const SizedBox(height: Space.md),
-              Text(
-                'Cobra con CoDi, controla tus ingresos y pregúntale a tu '
-                'asistente cómo va tu negocio.',
-                style: context.text.bodyLarge?.copyWith(color: c.muted),
+              child: IntrinsicHeight(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const FinovaLogo(),
+                    const Spacer(),
+                    const SizedBox(height: Space.lg),
+                    const ExcludeSemantics(child: _HeroIllustration()),
+                    const SizedBox(height: Space.lg),
+                    const Spacer(),
+                    Text(
+                      'Tu negocio, más\nclaro cada día.',
+                      style: context.text.displaySmall,
+                    ),
+                    const SizedBox(height: Space.md),
+                    Text(
+                      'Cobra con CoDi, controla tus ingresos y pregúntale a tu '
+                      'asistente cómo va tu negocio.',
+                      style: context.text.bodyLarge?.copyWith(color: c.muted),
+                    ),
+                    const SizedBox(height: Space.xxl),
+                    FilledButton(
+                      onPressed: () => context.push(Routes.register),
+                      child: const Text('Crear cuenta'),
+                    ),
+                    const SizedBox(height: Space.md),
+                    OutlinedButton(
+                      onPressed: () => context.push(Routes.login),
+                      child: const Text('Iniciar sesión'),
+                    ),
+                    const SizedBox(height: Space.sm),
+                    const Center(child: PrivacyLink()),
+                  ],
+                ),
               ),
-              const SizedBox(height: Space.xxl),
-              FilledButton(
-                onPressed: () => context.push(Routes.register),
-                child: const Text('Crear cuenta'),
-              ),
-              const SizedBox(height: Space.md),
-              OutlinedButton(
-                onPressed: () => context.push(Routes.login),
-                child: const Text('Iniciar sesión'),
-              ),
-            ],
+            ),
           ),
         ),
       ),

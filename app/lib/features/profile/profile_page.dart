@@ -2,6 +2,7 @@ import 'package:finova_ai/core/config/app_config.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
 import 'package:finova_ai/features/auth/business_setup_page.dart';
+import 'package:finova_ai/features/auth/forgot_password_page.dart';
 import 'package:finova_ai/router/app_router.dart';
 import 'package:finova_ai/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +24,7 @@ class ProfilePage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const BackOrHomeButton(),
         title: const Text('Perfil'),
         actions: [
           IconButton(
@@ -64,13 +66,6 @@ class ProfilePage extends ConsumerWidget {
                           if (business?.rfc != null) 'RFC ${business!.rfc}',
                         ].join(' · ').ifEmpty('Agrega giro y RFC'),
                         style: context.text.bodySmall,
-                      ),
-                      const SizedBox(height: Space.xs),
-                      _Tag(
-                        label: business?.verificationStatus == 'verified'
-                            ? 'Verificado'
-                            : 'Sin verificar',
-                        positive: business?.verificationStatus == 'verified',
                       ),
                     ],
                   ),
@@ -117,9 +112,9 @@ class ProfilePage extends ConsumerWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: Space.sm),
                   child: Text(
-                    'El servidor está en modo SIMULACIÓN. Para cobrar de '
-                    'verdad se necesita una cuenta de Pey con API key y '
-                    'webhook configurados en el backend.',
+                    'Los cobros están en modo SIMULACIÓN: sirven para '
+                    'practicar y no mueven dinero. Los cobros reales se '
+                    'activan en el servidor de FINOVA, no desde la app.',
                     style: context.text.bodySmall,
                   ),
                 ),
@@ -154,13 +149,15 @@ class ProfilePage extends ConsumerWidget {
                 leading: const Icon(Icons.lock_outline_rounded),
                 title: const Text('Cambiar contraseña'),
                 subtitle: const Text(
-                  'Al cambiarla se cierran tus otras sesiones.',
+                  'Al cambiarla se cierran todas tus sesiones.',
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () async {
-                  await ref.read(sessionProvider.notifier).logout();
-                  if (context.mounted) context.go(Routes.forgot);
-                },
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        ForgotPasswordPage(accountEmail: user?.email ?? ''),
+                  ),
+                ),
               ),
               const ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -170,6 +167,13 @@ class ProfilePage extends ConsumerWidget {
                   'Tu sesión se guarda cifrada en el dispositivo y se '
                   'renueva cada 15 minutos.',
                 ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: const Text('Aviso de privacidad'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push(Routes.privacy),
               ),
             ],
           ),
@@ -263,31 +267,6 @@ class _InfoRow extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _Tag extends StatelessWidget {
-  const new({required this.label, required this.positive});
-
-  final String label;
-  final bool positive;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.finova;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: positive ? c.positiveSoft : c.cardAlt,
-        borderRadius: BorderRadius.circular(Radii.pill),
-      ),
-      child: Text(
-        label,
-        style: context.text.labelSmall?.copyWith(
-          color: positive ? c.positive : c.muted,
-        ),
       ),
     );
   }

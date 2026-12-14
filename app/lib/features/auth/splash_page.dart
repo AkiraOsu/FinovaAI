@@ -1,4 +1,3 @@
-import 'package:finova_ai/core/config/app_config.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
 import 'package:finova_ai/state/providers.dart';
@@ -15,7 +14,7 @@ class SplashPage extends ConsumerWidget {
     final status = ref.watch(sessionProvider).status;
     return Scaffold(
       body: Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(Space.xxl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -26,26 +25,39 @@ class SplashPage extends ConsumerWidget {
                 Text(
                   'No pudimos conectar con FINOVA.',
                   style: context.text.titleMedium,
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: Space.xs),
                 Text(
-                  'Servidor: ${AppConfig.apiBaseUrl}',
-                  style: context.text.bodySmall,
+                  'Revisa tu internet. Si funciona, el servidor puede estar '
+                  'arrancando: espera un minuto y toca Reintentar. Tu sesión '
+                  'sigue guardada.',
+                  style: context.text.bodyMedium,
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: Space.lg),
                 OutlinedButton(
                   onPressed: () =>
                       ref.read(sessionProvider.notifier).bootstrap(),
                   style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(180, 46),
+                    minimumSize: const Size(180, 48),
                   ),
                   child: const Text('Reintentar'),
+                ),
+                const SizedBox(height: Space.sm),
+                TextButton(
+                  onPressed: () => ref.read(sessionProvider.notifier).logout(),
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  child: const Text('Cerrar sesión'),
                 ),
               ] else
                 const SizedBox(
                   width: 24,
                   height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2.4),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    semanticsLabel: 'Abriendo FINOVA',
+                  ),
                 ),
             ],
           ),

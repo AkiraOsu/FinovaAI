@@ -3,6 +3,7 @@ import 'package:finova_ai/data/smart_models.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
 import 'package:finova_ai/features/insights/pulse_widgets.dart';
+import 'package:finova_ai/router/app_router.dart';
 import 'package:finova_ai/state/providers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,9 +19,10 @@ class GoalsPage extends ConsumerWidget {
     WidgetRef ref,
     GoalPeriod period,
   ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       await ref.read(goalsRepositoryProvider).remove(period);
-      refreshSalesData(ref);
+      refreshSalesData(container);
     } on Exception catch (e) {
       if (context.mounted) showError(context, e);
     }
@@ -30,7 +32,10 @@ class GoalsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final goals = ref.watch(goalsProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Metas de ventas')),
+      appBar: AppBar(
+        leading: const BackOrHomeButton(),
+        title: const Text('Metas de ventas'),
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => showGoalEditor(context, ref),
         icon: const Icon(Icons.flag_rounded),
@@ -115,9 +120,12 @@ class _GoalEditorState extends ConsumerState<_GoalEditor> {
   late final _amount = TextEditingController(
     text: widget.current == null
         ? ''
-        : (widget.current!.targetCents / 100).toStringAsFixed(0),
+        : (widget.current!.targetCents / 100).toStringAsFixed(
+            widget.current!.targetCents % 100 == 0 ? 0 : 2,
+          ),
   );
   bool _busy = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -134,13 +142,18 @@ class _GoalEditorState extends ConsumerState<_GoalEditor> {
   Future<void> _save() async {
     final cents = _cents;
     if (cents == null || _busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       await ref.read(goalsRepositoryProvider).set(_period, cents);
-      refreshSalesData(ref);
+      refreshSalesData(container);
       if (mounted) Navigator.of(context).pop();
     } on Exception catch (e) {
-      if (mounted) showError(context, e);
+      // Dentro de la hoja: un SnackBar quedaría detrás de ella.
+      if (mounted) setState(() => _error = errorMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -149,7 +162,7 @@ class _GoalEditorState extends ConsumerState<_GoalEditor> {
   @override
   Widget build(BuildContext context) {
     final cents = _cents;
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         Space.page,
         0,
@@ -193,6 +206,10 @@ class _GoalEditorState extends ConsumerState<_GoalEditor> {
             ),
           ],
           const SizedBox(height: Space.lg),
+          if (_error != null) ...[
+            NoticeBox(_error!, danger: true),
+            const SizedBox(height: Space.md),
+          ],
           FilledButton(
             onPressed: cents == null || _busy ? null : _save,
             child: Text(widget.current == null ? 'Guardar meta' : 'Actualizar'),

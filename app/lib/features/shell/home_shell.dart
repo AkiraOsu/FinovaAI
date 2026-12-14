@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
 import 'package:finova_ai/router/app_router.dart';
@@ -8,13 +10,79 @@ import 'package:material_ui/material_ui.dart';
 
 /// Contenedor con la barra inferior: Inicio, Actividad, Cobrar (central,
 /// elevado) y Asistente.
-class HomeShell extends ConsumerWidget {
+class HomeShell extends ConsumerStatefulWidget {
   const new({required this.shell, super.key});
 
   final StatefulNavigationShell shell;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell>
+    with WidgetsBindingObserver {
+  late final Timer _pendingTimer;
+  bool _active = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _pendingTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _checkPending(),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pendingTimer.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasActive = _active;
+    _active =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (_active && !wasActive) {
+      // Mientras la app dormía pudo llegar un pago, o el servidor pudo pasar
+      // de simulación a cobros reales.
+      ref
+        ..refreshSales()
+        ..invalidate(serverConfigProvider);
+    }
+  }
+
+  /// Si el comerciante cerró el QR, el pago llega con la app en el inicio.
+  void _checkPending() {
+    if (!_active || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if ((ref.read(overviewProvider).value?.pendingCharges ?? 0) == 0) return;
+    ref
+      ..invalidate(overviewProvider)
+      ..invalidate(recentChargesProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shell = widget.shell;
+    ref.listen(overviewProvider, (before, now) {
+      final a = before?.value;
+      final b = now.value;
+      if (a == null || b == null) return;
+      if (a.month.totalCents == b.month.totalCents &&
+          a.month.count == b.month.count &&
+          a.pendingCharges == b.pendingCharges) {
+        return;
+      }
+      // Cambió una venta: metas, pulso e historial también cambiaron.
+      ref
+        ..invalidate(pulseProvider)
+        ..invalidate(goalsProvider)
+        ..read(salesRevisionProvider.notifier).bump();
+    });
     final isSimulation =
         ref.watch(serverConfigProvider).value?.isSimulation ?? false;
     return Scaffold(
@@ -33,8 +101,12 @@ class HomeShell extends ConsumerWidget {
       ),
       bottomNavigationBar: _BottomBar(
         index: shell.currentIndex,
-        onTab: (i) =>
-            shell.goBranch(i, initialLocation: i == shell.currentIndex),
+        onTab: (i) {
+          // Tocar la pestaña abierta vuelve a pedir los datos: en el navegador
+          // de escritorio no se puede jalar la lista con el ratón.
+          if (i == shell.currentIndex && i != 2) ref.refreshSales();
+          shell.goBranch(i, initialLocation: i == shell.currentIndex);
+        },
         onCharge: () => context.push(Routes.newCharge),
       ),
     );
@@ -60,28 +132,32 @@ class _BottomBar extends StatelessWidget {
         top: false,
         child: SizedBox(
           height: 72,
-          child: Row(
-            children: [
-              _NavItem(
-                icon: Icons.home_rounded,
-                label: 'Inicio',
-                selected: index == 0,
-                onTap: () => onTab(0),
-              ),
-              _NavItem(
-                icon: Icons.receipt_long_rounded,
-                label: 'Actividad',
-                selected: index == 1,
-                onTap: () => onTab(1),
-              ),
-              Expanded(child: _ChargeButton(onTap: onCharge)),
-              _NavItem(
-                icon: Icons.auto_awesome_rounded,
-                label: 'Asistente',
-                selected: index == 2,
-                onTap: () => onTab(2),
-              ),
-            ],
+          // Igual que la barra de Material: la letra crece hasta donde cabe.
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.2,
+            child: Row(
+              children: [
+                _NavItem(
+                  icon: Icons.home_rounded,
+                  label: 'Inicio',
+                  selected: index == 0,
+                  onTap: () => onTab(0),
+                ),
+                _NavItem(
+                  icon: Icons.receipt_long_rounded,
+                  label: 'Actividad',
+                  selected: index == 1,
+                  onTap: () => onTab(1),
+                ),
+                Expanded(child: _ChargeButton(onTap: onCharge)),
+                _NavItem(
+                  icon: Icons.auto_awesome_rounded,
+                  label: 'Asistente',
+                  selected: index == 2,
+                  onTap: () => onTab(2),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -111,6 +187,8 @@ class _NavItem extends StatelessWidget {
         selected: selected,
         button: true,
         label: label,
+        onTap: onTap,
+        excludeSemantics: true,
         child: InkWell(
           onTap: onTap,
           child: Column(
@@ -120,6 +198,7 @@ class _NavItem extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 label,
+                maxLines: 1,
                 style: context.text.labelSmall?.copyWith(
                   color: color,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
@@ -144,9 +223,10 @@ class _ChargeButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Cobrar',
-      child: GestureDetector(
+      onTap: onTap,
+      excludeSemantics: true,
+      child: InkWell(
         onTap: onTap,
-        behavior: HitTestBehavior.opaque,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

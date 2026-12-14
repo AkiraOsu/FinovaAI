@@ -1,6 +1,7 @@
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
 import 'package:finova_ai/features/auth/auth_widgets.dart';
+import 'package:finova_ai/router/app_router.dart';
 import 'package:finova_ai/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,7 +10,11 @@ import 'package:material_ui/material_ui.dart';
 /// Recuperación de contraseña en dos pasos: solicitar código y definir una
 /// contraseña nueva con ese código.
 class ForgotPasswordPage extends ConsumerStatefulWidget {
-  const new({super.key});
+  const new({super.key, this.accountEmail});
+
+  /// Correo de la sesión abierta cuando se llega desde Perfil. La sesión se
+  /// cierra solo si la contraseña de verdad cambió.
+  final String? accountEmail;
 
   @override
   ConsumerState<ForgotPasswordPage> createState() => _ForgotPasswordState();
@@ -17,11 +22,14 @@ class ForgotPasswordPage extends ConsumerStatefulWidget {
 
 class _ForgotPasswordState extends ConsumerState<ForgotPasswordPage> {
   final _form = GlobalKey<FormState>();
-  final _email = TextEditingController();
+  late final _email = TextEditingController(text: widget.accountEmail);
   final _code = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
   bool _codeStep = false;
+
+  /// El servidor no puede enviar correos: no hay código que pedir.
+  bool _unavailable = false;
   String? _notice;
 
   @override
@@ -39,7 +47,17 @@ class _ForgotPasswordState extends ConsumerState<ForgotPasswordPage> {
       final r = await ref
           .read(authRepositoryProvider)
           .forgotPassword(_email.text.trim());
+      if (!mounted) return;
       setState(() {
+        if (!r.canDeliver && r.devToken == null) {
+          _unavailable = true;
+          _notice =
+              'La recuperación por correo todavía no está disponible en '
+              'FINOVA, así que no se envió ningún mensaje. Si recuerdas tu '
+              'contraseña, entra con ella. Si no, por ahora no podemos '
+              'cambiarla desde la app.';
+          return;
+        }
         _codeStep = true;
         _notice = r.message;
         // Solo en desarrollo: el backend no tiene proveedor de correo y
@@ -69,7 +87,12 @@ class _ForgotPasswordState extends ConsumerState<ForgotPasswordPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Contraseña actualizada. Inicia sesión.')),
       );
-      context.pop();
+      if (widget.accountEmail != null) {
+        // El backend ya cerró todas las sesiones de la cuenta.
+        await ref.read(sessionProvider.notifier).logout();
+      } else {
+        _leave();
+      }
     } on Exception catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -77,18 +100,26 @@ class _ForgotPasswordState extends ConsumerState<ForgotPasswordPage> {
     }
   }
 
+  void _leave() => Navigator.of(context).canPop()
+      ? Navigator.of(context).pop()
+      : context.go(Routes.login);
+
   @override
   Widget build(BuildContext context) {
     return AuthScaffold(
-      title: 'Recupera tu acceso',
+      title: widget.accountEmail == null
+          ? 'Recupera tu acceso'
+          : 'Cambia tu contraseña',
       subtitle: _codeStep
           ? 'Escribe el código que recibiste y tu nueva contraseña.'
-          : 'Te enviaremos instrucciones a tu correo.',
-      action: BusyButton(
-        label: _codeStep ? 'Guardar contraseña' : 'Enviar instrucciones',
-        busy: _busy,
-        onPressed: _codeStep ? _reset : _request,
-      ),
+          : 'Pide un código para crear una contraseña nueva.',
+      action: _unavailable
+          ? FilledButton(onPressed: _leave, child: const Text('Volver'))
+          : BusyButton(
+              label: _codeStep ? 'Guardar contraseña' : 'Pedir código',
+              busy: _busy,
+              onPressed: _codeStep ? _reset : _request,
+            ),
       children: [
         Form(
           key: _form,
@@ -96,7 +127,8 @@ class _ForgotPasswordState extends ConsumerState<ForgotPasswordPage> {
             children: [
               TextFormField(
                 controller: _email,
-                enabled: !_codeStep,
+                enabled:
+                    !_codeStep && !_unavailable && widget.accountEmail == null,
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(
                   labelText: 'Correo electrónico',
@@ -125,10 +157,7 @@ class _ForgotPasswordState extends ConsumerState<ForgotPasswordPage> {
         ),
         if (_notice != null) ...[
           const SizedBox(height: Space.lg),
-          FCard(
-            color: context.finova.cardAlt,
-            child: Text(_notice!, style: context.text.bodyMedium),
-          ),
+          NoticeBox(_notice!),
         ],
       ],
     );

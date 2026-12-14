@@ -26,8 +26,12 @@ class DashboardPage extends ConsumerWidget {
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: () async {
-            refreshSalesData(ref);
-            await ref.read(overviewProvider.future);
+            ref.refreshSales();
+            try {
+              await ref.read(overviewProvider.future);
+            } on Exception {
+              // El aviso de error ya se muestra en la pantalla.
+            }
           },
           child: ListView(
             padding: const EdgeInsets.fromLTRB(
@@ -42,8 +46,21 @@ class DashboardPage extends ConsumerWidget {
                 userName: session.user?.fullName ?? '',
               ),
               const SizedBox(height: Space.lg),
+              // Si falla una actualización se conservan las cifras, con aviso.
+              if (overview.hasValue && overview.hasError) ...[
+                NoticeBox(
+                  'Estas cifras pueden no estar al día. '
+                  '${errorMessage(overview.error!)}',
+                  icon: Icons.cloud_off_rounded,
+                  actionLabel: 'Actualizar',
+                  onAction: ref.refreshSales,
+                ),
+                const SizedBox(height: Space.md),
+              ],
               switch (overview) {
-                AsyncData(:final value) => _Body(overview: value),
+                AsyncValue(hasValue: true, :final value?) => _Body(
+                  overview: value,
+                ),
                 AsyncError(:final error) => FCard(
                   child: ErrorView(
                     error: error,
@@ -74,16 +91,18 @@ class DashboardPage extends ConsumerWidget {
                   vertical: Space.xs,
                 ),
                 child: switch (recent) {
-                  AsyncData(:final value) when value.isEmpty => EmptyState(
-                    icon: Icons.qr_code_2_rounded,
-                    title: 'Aún no hay cobros',
-                    message:
-                        'Genera tu primer QR CoDi y aquí verás '
-                        'cada venta.',
-                    actionLabel: 'Cobrar',
-                    onAction: () => context.push(Routes.newCharge),
-                  ),
-                  AsyncData(:final value) => Column(
+                  AsyncValue(hasValue: true, :final value?)
+                      when value.isEmpty =>
+                    EmptyState(
+                      icon: Icons.qr_code_2_rounded,
+                      title: 'Aún no hay cobros',
+                      message:
+                          'Genera tu primer QR CoDi y aquí verás '
+                          'cada venta.',
+                      actionLabel: 'Cobrar',
+                      onAction: () => context.push(Routes.newCharge),
+                    ),
+                  AsyncValue(hasValue: true, :final value?) => Column(
                     children: [
                       for (final ch in value)
                         ChargeTile(
@@ -124,11 +143,18 @@ class _Header extends StatelessWidget {
         Semantics(
           button: true,
           label: 'Perfil y configuración',
-          child: GestureDetector(
-            onTap: () => context.push(Routes.profile),
-            child: InitialsAvatar(
-              userName.isEmpty ? businessName : userName,
-              dark: true,
+          onTap: () => context.push(Routes.profile),
+          excludeSemantics: true,
+          child: Tooltip(
+            message: 'Perfil y configuración',
+            child: InkWell(
+              onTap: () => context.push(Routes.profile),
+              borderRadius: BorderRadius.circular(Radii.md),
+              child: InitialsAvatar(
+                userName.isEmpty ? businessName : userName,
+                size: 48,
+                dark: true,
+              ),
             ),
           ),
         ),
@@ -216,7 +242,7 @@ class _Body extends StatelessWidget {
                 style: FilledButton.styleFrom(
                   backgroundColor: c.positive,
                   foregroundColor: c.onPositive,
-                  minimumSize: const Size.fromHeight(48),
+                  minimumSize: const Size.fromHeight(54),
                 ),
                 icon: const Icon(Icons.qr_code_2_rounded),
                 label: const Text('Cobrar'),
@@ -269,7 +295,7 @@ class _Body extends StatelessWidget {
                             ? 'Igual que ayer'
                             : '${diff > 0 ? '↑' : '↓'} ${diff.abs()} vs. ayer',
                         style: context.text.labelSmall?.copyWith(
-                          color: diff >= 0 ? c.positive : c.danger,
+                          color: diff >= 0 ? c.positiveText : c.dangerText,
                         ),
                       ),
                       const Spacer(),
