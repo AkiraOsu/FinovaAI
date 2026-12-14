@@ -346,6 +346,8 @@ class _Body extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Sin datos, el texto corto encogía la tarjeta.
+              const SizedBox(width: double.infinity),
               Text('Ventas de 7 días', style: context.text.titleSmall),
               const SizedBox(height: Space.md),
               if (!overview.hasData)

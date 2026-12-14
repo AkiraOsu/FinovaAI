@@ -37,7 +37,8 @@ La contraseña de prueba se escribe solo en el portal. No la guardes en el repos
 |---|---|---|
 | [x] | `render.yaml` ya no regresa el servidor a simulación | Equipo técnico |
 | [x] | Solo cobran de verdad los correos de `REAL_CHARGES_EMAILS`. La sección 7 prohíbe juntar pagos de terceros. | Equipo técnico |
-| [ ] | PENDIENTE: aviso de privacidad propio. La sección 16 lo pide y la app no lo tiene. | Dueño y equipo técnico |
+| [x] | La app tiene aviso de privacidad. La sección 16 lo pide. | Equipo técnico |
+| [ ] | PENDIENTE: nombre, correo y domicilio de la persona responsable en `app/lib/core/config/responsible.dart` | Dueño |
 
 ## Mensaje para Pey y los organizadores
 

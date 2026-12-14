@@ -11,7 +11,7 @@ Modo claro basado en la propuesta Fusion. Modo oscuro basado en la propuesta Mid
 | cardAlt | `#F3F4F7` | `#1D1D23` | Fondos secundarios, teclas |
 | hero | `#0B1220` | `#1D1D23` | Tarjeta principal del dashboard |
 | text | `#0B1220` | `#F5F5F7` | Texto principal |
-| muted | `#6B7280` | `#8B8B96` | Texto secundario |
+| muted | `#5B6472` | `#8B8B96` | Texto secundario |
 | line | `#ECEEF2` | `#24242B` | Bordes y divisores |
 | positive | `#12B886` | `#4ADE9B` | Dinero que entra, botón Cobrar |
 | positiveSoft | `#DDF6EC` | `#12291F` | Fondos de éxito |

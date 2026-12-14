@@ -1,0 +1,19 @@
+{
+    "name": "FINOVA AI",
+    "short_name": "FINOVA AI",
+    "lang": "es-MX",
+    "id": "/",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#0B1220",
+    "theme_color": "#12B886",
+    "description": "Cobra con códigos QR de CoDi, revisa tus ventas y metas, y pregúntale a un asistente financiero.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        { "src": "icons/Icon-192.png", "sizes": "192x192", "type": "image/png" },
+        { "src": "icons/Icon-512.png", "sizes": "512x512", "type": "image/png" },
+        { "src": "icons/Icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+        { "src": "icons/Icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ]
+}

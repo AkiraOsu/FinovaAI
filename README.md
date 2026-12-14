@@ -47,6 +47,14 @@ ant auth login        # o define ANTHROPIC_API_KEY en backend/.env
 
 En un servidor desplegado usa `ANTHROPIC_API_KEY`.
 
+## Demo web
+
+El backend sirve la versión web de la app en <https://finova-backend-ze05.onrender.com>. Después de cambiar `app/`, vuelve a compilarla y haz commit de `backend/public`:
+
+```bash
+bash scripts/build-web.sh
+```
+
 ## Correr la app
 
 Requiere Flutter 3.50 o mayor.

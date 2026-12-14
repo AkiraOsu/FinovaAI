@@ -16,8 +16,10 @@ OUT="$ROOT/backend/public"
 
 rm -rf "$BUILD"
 cd "$ROOT/app"
+# Una compilación release exige https: para probar en http://localhost se usa profile.
+case "$API_BASE_URL" in https://*) MODE=--release ;; *) MODE=--profile ;; esac
 # --no-web-resources-cdn: CanvasKit sale de nuestro servidor, no de gstatic.com.
-"$FLUTTER" build web --release --no-web-resources-cdn --no-source-maps --no-wasm-dry-run \
+"$FLUTTER" build web "$MODE" --no-web-resources-cdn --no-source-maps --no-wasm-dry-run \
   -t lib/main_production.dart \
   --dart-define=API_BASE_URL="$API_BASE_URL"
 
