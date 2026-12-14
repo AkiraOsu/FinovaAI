@@ -25,7 +25,7 @@ La app no guarda llaves de Pey ni de Anthropic. Solo conoce la URL del backend.
 | `src/modules/webhooks` | Verificación Standard Webhooks y deduplicación en `webhook_events`. |
 | `src/modules/stats` | Totales, series por día, hora, día de la semana y concepto, en hora de la Ciudad de México. Solo cuentan pagos confirmados. |
 | `src/modules/assistant` | Claude con herramientas que consultan estadísticas del negocio autenticado. Asistente básico por reglas si no hay credenciales. |
-| `src/modules/audit` | `AuditService`: bitácora `audit_log` de cobros, pagos, webhooks rechazados, metas y propuestas. La tabla ignora `UPDATE`. |
+| `src/modules/audit` | `AuditService`: bitácora `audit_log` de cobros, pagos, metas y propuestas. La tabla ignora `UPDATE`. |
 | `src/modules/smartflow` | Parser de instrucciones ("Cobra 185 pesos por dos cafés y un sándwich") y propuestas de cobro o meta. |
 | `src/modules/goals` | Metas por día, semana (lunes a domingo) o mes, en hora de la Ciudad de México. |
 | `src/modules/insights` | Business Pulse: resumen del día contra el mismo día de la semana pasada y recomendaciones con evidencia. |

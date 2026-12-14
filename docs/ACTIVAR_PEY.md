@@ -47,12 +47,13 @@ El webhook es el aviso que Pey manda a FINOVA cuando llega un pago. Fuentes: [cr
 1. Entra a [dashboard.render.com](https://dashboard.render.com) y abre el servicio `finova-backend`.
 2. Haz clic en **Environment**, en el panel izquierdo.
 3. Si ves el botón **Edit**, haz clic en él.
-4. Llena estas tres variables. Si alguna no existe, usa **Add variable**. No dejes espacios antes ni después del valor.
+4. Llena estas cuatro variables. Si alguna no existe, usa **Add variable**. No dejes espacios antes ni después del valor.
 
    | Nombre | Valor |
    |---|---|
    | `PEY_API_KEY` | la API key del paso 8 |
    | `PEY_WEBHOOK_SECRET` | el secreto del paso 11 |
+   | `REAL_CHARGES_EMAILS` | los correos que pueden cobrar, separados por coma: el de tu cuenta de FINOVA y el de la cuenta del jurado |
    | `PAYMENTS_MODE` | `pey` |
 
 5. Elige **Save and deploy** y espera a que termine.
@@ -98,15 +99,16 @@ El paso 10 importa. FINOVA también consulta a Pey cada 5 segundos mientras el Q
 | Webhook Logs muestra respuesta 401 | El secreto está mal copiado. Pégalo otra vez en Render. |
 | Webhook Logs muestra respuesta 404 | El servidor sigue en simulación. Repite la parte 3. |
 | Tu banco no acepta $0.01 | Haz otro cobro de $1.00. Ese peso tampoco se devuelve. |
+| "Tu negocio todavía no está habilitado para cobros reales" | Falta tu correo en `REAL_CHARGES_EMAILS`, o no es igual al de tu cuenta de FINOVA. |
 | El QR venció | Toca **Nuevo cobro**. |
 
 Contacto de Pey: [hola@mipey.mx o WhatsApp](https://pey.mx/contacto). No mandes tus claves a nadie.
 
 ## Dos cuidados con el modo real
 
-**Render puede regresar solo a simulación.** El archivo `render.yaml` dice `PAYMENTS_MODE: simulation`. Cuando Render vuelve a leer ese archivo, borra el cambio que hiciste en el panel ([fuente](https://render.com/docs/infrastructure-as-code)). Repite la parte 3 después de cada actualización y antes de entregar.
+**Revisa el modo después de cada actualización.** `render.yaml` ya no fija `PAYMENTS_MODE`, así que un despliegue respeta lo que pusiste en el panel. Aun así, repite la parte 3 después de cada actualización y antes de entregar.
 
-**Todos los negocios registrados en FINOVA cobran a la misma cuenta.** El servidor usa una sola API key. Úsalo solo con tu negocio y con la cuenta de prueba del jurado. Las [reglas, sección 7](https://hackatonmexico.com/reglas), prohíben juntar pagos de terceros en una cuenta propia.
+**Todos los cobros reales llegan a una sola cuenta.** El servidor usa una sola API key. Por eso solo cobran los correos de `REAL_CHARGES_EMAILS`; pon ahí únicamente el tuyo y el del jurado. Las [reglas, sección 7](https://hackatonmexico.com/reglas), prohíben juntar pagos de terceros en una cuenta propia.
 
 ## Regresar a simulación
 

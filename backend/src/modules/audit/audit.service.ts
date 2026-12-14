@@ -14,7 +14,6 @@ export type AuditAction =
   | "charge.cancelled"
   | "charge.expired"
   | "payment.recorded"
-  | "webhook.rejected"
   | "goal.set"
   | "goal.deleted"
   | "smartflow.proposed";

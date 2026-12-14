@@ -99,5 +99,5 @@ Las [reglas](https://hackatonmexico.com/reglas) piden un cobro CoDi generado con
 - Webhooks de Pey verificados con firma Standard Webhooks y deduplicados.
 - Cobros idempotentes y pagos únicos por transacción del proveedor.
 - Logs sin tokens, contraseñas ni firmas.
-- Bitácora `audit_log` de cada cobro, pago y webhook rechazado.
+- Bitácora `audit_log` de cada cobro y pago.
 - SmartFlow solo propone: ningún cobro se genera sin que el comerciante lo confirme.

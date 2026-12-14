@@ -34,7 +34,7 @@ FINOVA no supone ninguno de esos comportamientos.
 3. La app muestra el `qrString` como QR y consulta el estado cada 2 s.
 4. Pey llama al webhook `POST /v1/webhooks/pey`. El backend verifica la firma y descarta eventos repetidos por `webhook-id`.
 5. El pago se registra una sola vez por `transactionId` (restricción única en la tabla `payments`).
-6. Si el webhook no llega, el backend consulta `GET /transaction/codi/qr/{id}` cada 5 s mientras el cobro está pendiente.
+6. Si el webhook no llega, el backend consulta `GET /transaction/codi/qr/{id}` cada 5 s mientras la app tiene abierto el cobro. Además, al arrancar y cada 2 minutos revisa los cobros reales pendientes y los vencidos o cancelados sin pago de las últimas 72 horas.
 
 Casos especiales:
 
@@ -42,7 +42,7 @@ Casos especiales:
 - Cancelar en FINOVA no anula el QR en Pey. Si el cliente paga antes del vencimiento, el pago se registra con la marca `paid_after_cancel`.
 - Al vencer el QR, el cobro pasa a `CANCELLED` con motivo `expired`.
 - Un segundo pago al mismo QR ya pagado se registra con la marca `extra_payment`, sin duplicar la venta original.
-- Una firma inválida responde 401 y deja en `audit_log` la acción `webhook.rejected` con el `webhook-id`, sin guardar el cuerpo.
+- Una firma inválida responde 401 y solo se anota en el log del servidor, sin el cuerpo. No escribe en la base de datos, para que nadie pueda llenarla.
 
 ## Controles financieros
 
