@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import type { Env } from "./config/env.js";
 import type { Db } from "./db/db.js";
+import { AssistantQuota } from "./modules/assistant/assistant-quota.js";
 import { AssistantService } from "./modules/assistant/assistant.service.js";
 import { AuditService } from "./modules/audit/audit.service.js";
 import { AuthService } from "./modules/auth/auth.service.js";
@@ -34,12 +35,15 @@ export interface Container {
   pulse: BusinessPulseService;
   smartflow: SmartFlowService;
   assistant: AssistantService;
+  /** Cuentas autorizadas para cobros reales (REAL_CHARGES_EMAILS). */
+  canChargeReal: (email: string) => boolean;
 }
 
 export interface ContainerOverrides {
   provider?: PaymentProvider;
   assistantEnabled?: boolean;
   now?: () => Date;
+  canChargeReal?: (email: string) => boolean;
 }
 
 export function buildContainer(env: Env, db: Db, log?: FastifyBaseLogger, o: ContainerOverrides = {}): Container {
@@ -74,11 +78,13 @@ export function buildContainer(env: Env, db: Db, log?: FastifyBaseLogger, o: Con
     goals,
     pulse,
     smartflow,
+    canChargeReal: o.canChargeReal ?? ((email) => env.REAL_CHARGES_EMAILS.includes(email)),
     assistant: new AssistantService(stats, charges, pulse, goals, smartflow, {
       model: env.ASSISTANT_MODEL,
       effort: env.ASSISTANT_EFFORT,
       apiKey: env.ANTHROPIC_API_KEY,
       enabled: o.assistantEnabled,
+      quota: new AssistantQuota(db),
       log,
     }),
   };

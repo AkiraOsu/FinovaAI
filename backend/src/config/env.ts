@@ -17,6 +17,11 @@ const EnvSchema = z
     PEY_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
     PEY_API_BASE_URL: z.string().url().default("https://api.pey.mx"),
     PEY_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
+    /** Correos de las cuentas que pueden generar cobros REALES, separados por coma. Vacío: ninguna. */
+    REAL_CHARGES_EMAILS: z
+      .string()
+      .default("")
+      .transform((s) => s.split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)),
     CHARGE_EXPIRATION_SECONDS: z.coerce
       .number()
       .int()

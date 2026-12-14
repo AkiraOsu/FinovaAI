@@ -1,8 +1,8 @@
 # Blueprint de Render para el backend (https://render.com/docs/blueprint-spec).
 # Los valores con sync: false se capturan en el panel de Render; nunca se guardan en el repositorio.
 #
-# Primer despliegue: PAYMENTS_MODE=simulation, sin llaves de Pey.
-# Cobros reales: en el panel, define PEY_API_KEY y PEY_WEBHOOK_SECRET y cambia PAYMENTS_MODE a pey.
+# Primer despliegue: sin PAYMENTS_MODE ni llaves de Pey, arranca en simulación.
+# Cobros reales: en el panel, define PEY_API_KEY, PEY_WEBHOOK_SECRET y REAL_CHARGES_EMAILS, y pon PAYMENTS_MODE=pey.
 # PUBLIC_BASE_URL no hace falta: el backend usa RENDER_EXTERNAL_URL, que pone Render.
 services:
   - type: web
@@ -15,8 +15,12 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # sync: false evita que un despliegue regrese el servicio a simulación. Sin valor, arranca en simulación.
       - key: PAYMENTS_MODE
-        value: simulation
+        sync: false
+      # Correos con permiso de generar cobros reales, separados por coma.
+      - key: REAL_CHARGES_EMAILS
+        sync: false
       - key: DATABASE_URL
         fromDatabase:
           name: finova-db

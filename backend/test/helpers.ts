@@ -16,7 +16,13 @@ export async function makeApp(envOverrides: Record<string, string> = {}, overrid
   });
   const db = await createDb({ pgliteDir: "memory" });
   await migrate(db);
-  const { app, container } = await buildApp(env, db, { logger: false, assistantEnabled: false, ...overrides });
+  const { app, container } = await buildApp(env, db, {
+    logger: false,
+    assistantEnabled: false,
+    // Las pruebas de cobro no tratan del permiso; las que sí, definen REAL_CHARGES_EMAILS.
+    ...("REAL_CHARGES_EMAILS" in envOverrides ? {} : { canChargeReal: () => true }),
+    ...overrides,
+  });
   await app.ready();
   return { app, container, db, close: async () => (await app.close(), await db.close()) };
 }

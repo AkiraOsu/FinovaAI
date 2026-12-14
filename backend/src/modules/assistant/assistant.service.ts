@@ -6,6 +6,7 @@ import type { GoalsService } from "../goals/goals.service.js";
 import type { BusinessPulseService } from "../insights/business-pulse.service.js";
 import type { Proposal, SmartFlowService } from "../smartflow/smartflow.service.js";
 import { type PeriodKey, type StatsService, PERIOD_LABELS } from "../stats/stats.service.js";
+import type { AssistantQuota } from "./assistant-quota.js";
 import { type ChartSpec, buildAssistantTools, buildChart } from "./assistant.tools.js";
 
 export interface ChatTurn {
@@ -61,6 +62,7 @@ export class AssistantService {
       apiKey?: string;
       /** false desactiva Claude (pruebas). */
       enabled?: boolean;
+      quota?: AssistantQuota;
       log?: FastifyBaseLogger;
     },
   ) {}
@@ -84,13 +86,18 @@ export class AssistantService {
       return this.rules(businessId, question, hasData);
     }
 
+    if (this.opts.quota && !(await this.opts.quota.take(businessId))) {
+      this.opts.log?.warn("Asistente: se alcanzó el tope diario de Claude, se usa el asistente básico");
+      return this.rules(businessId, question, hasData);
+    }
+
     const charts: ChartSpec[] = [];
     const proposals: Proposal[] = [];
     try {
       const runner = this.getClient().beta.messages.toolRunner({
         model: this.opts.model,
-        max_tokens: 4096,
-        max_iterations: 8,
+        max_tokens: 2048,
+        max_iterations: 5,
         thinking: { type: "adaptive" },
         output_config: { effort: this.opts.effort },
         // Si el modelo declina por política, la API reintenta con el modelo de respaldo predeterminado.

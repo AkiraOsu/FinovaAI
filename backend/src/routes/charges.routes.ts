@@ -9,6 +9,14 @@ const MAX_CHARGE_CENTS = 10_000_000; // $100,000 MXN por cobro (límite de la ap
 export async function chargesRoutes(app: FastifyInstance, c: Container) {
   app.post("/v1/charges", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
     const { businessId, userId } = await requireBusinessContext(c, req);
+    // Todos los cobros reales llegan a la cuenta de la API key de Pey. Solo cobra quien es dueño de esa cuenta
+    // o tiene su permiso; si cualquiera pudiera registrarse y cobrar, el dinero de sus clientes llegaría a otro.
+    if (c.env.PAYMENTS_MODE === "pey") {
+      const { email } = await c.auth.getUser(userId);
+      if (!c.canChargeReal(email)) {
+        throw Errors.forbidden("Tu negocio todavía no está habilitado para cobros reales en FINOVA", "REAL_CHARGES_NOT_ENABLED");
+      }
+    }
     // `.strict()` rechaza campos extra: la app no puede mandar status, paidAt ni nada que marque el cobro como pagado.
     const body = z
       .object({
