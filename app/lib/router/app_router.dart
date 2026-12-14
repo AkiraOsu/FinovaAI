@@ -1,3 +1,4 @@
+import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/features/assistant/assistant_page.dart';
 import 'package:finova_ai/features/auth/business_setup_page.dart';
 import 'package:finova_ai/features/auth/forgot_password_page.dart';
@@ -12,6 +13,7 @@ import 'package:finova_ai/features/dashboard/dashboard_page.dart';
 import 'package:finova_ai/features/goals/goals_page.dart';
 import 'package:finova_ai/features/history/charge_detail_page.dart';
 import 'package:finova_ai/features/history/history_page.dart';
+import 'package:finova_ai/features/legal/privacy_page.dart';
 import 'package:finova_ai/features/profile/profile_page.dart';
 import 'package:finova_ai/features/shell/home_shell.dart';
 import 'package:finova_ai/features/stats/stats_page.dart';
@@ -19,6 +21,19 @@ import 'package:finova_ai/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// Botón atrás que siempre lleva a algún lado: una pantalla abierta desde la
+/// dirección del navegador no tiene anterior, y se vuelve al inicio.
+class BackOrHomeButton extends StatelessWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Atrás',
+    icon: const Icon(Icons.arrow_back_rounded),
+    onPressed: () => context.canPop() ? context.pop() : context.go(Routes.home),
+  );
+}
 
 abstract final class Routes {
   static const splash = '/splash';
@@ -34,6 +49,7 @@ abstract final class Routes {
   static const stats = '/stats';
   static const goals = '/goals';
   static const profile = '/profile';
+  static const privacy = '/privacy';
 
   static String chargeQr(String id) => '/charge/$id/qr';
   static String chargeSuccess(String id) => '/charge/$id/success';
@@ -46,6 +62,20 @@ const Set<String> _publicRoutes = {
   Routes.register,
   Routes.forgot,
 };
+
+/// Dirección con la que se abrió la app (por ejemplo, recargar el navegador en
+/// `/charge/new`). Solo rutas propias; las de acceso llevarían a un ciclo.
+String? _safeTarget(String? from) {
+  final uri = from == null ? null : Uri.tryParse(from);
+  if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
+  final path = uri.path;
+  final entry =
+      path == '/' ||
+      path == Routes.splash ||
+      path == Routes.setup ||
+      _publicRoutes.contains(path);
+  return path.startsWith('/') && !entry ? path : null;
+}
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier<SessionStatus>(SessionStatus.loading);
@@ -64,11 +94,23 @@ final routerProvider = Provider<GoRouter>((ref) {
       final status = ref.read(sessionProvider).status;
       final loc = state.matchedLocation;
       switch (status) {
+        // El aviso de privacidad se puede leer siempre, con o sin sesión.
+        case _ when loc == Routes.privacy:
+          return null;
         case SessionStatus.loading:
         case SessionStatus.offline:
-          return loc == Routes.splash ? null : Routes.splash;
+          return loc == Routes.splash
+              ? null
+              : Uri(
+                  path: Routes.splash,
+                  queryParameters: {'from': state.uri.toString()},
+                ).toString();
         case SessionStatus.signedOut:
-          return _publicRoutes.contains(loc) ? null : Routes.welcome;
+          if (_publicRoutes.contains(loc)) return null;
+          // Si la sesión se venció, el inicio de sesión explica por qué.
+          return ref.read(sessionProvider).expired
+              ? Routes.login
+              : Routes.welcome;
         case SessionStatus.needsBusiness:
           return loc == Routes.setup ? null : Routes.setup;
         case SessionStatus.ready:
@@ -76,7 +118,8 @@ final routerProvider = Provider<GoRouter>((ref) {
               loc == Routes.splash ||
               loc == Routes.setup ||
               _publicRoutes.contains(loc);
-          return onEntry ? Routes.home : null;
+          if (!onEntry) return null;
+          return _safeTarget(state.uri.queryParameters['from']) ?? Routes.home;
       }
     },
     routes: [
@@ -136,11 +179,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/charge/:id/success',
-        builder: (_, s) => ChargeSuccessPage(chargeId: s.pathParameters['id']!),
+        builder: (_, s) => ChargeSuccessPage(
+          chargeId: s.pathParameters['id']!,
+          confirmed: switch (s.extra) {
+            final Charge c when c.id == s.pathParameters['id'] => c,
+            _ => null,
+          },
+        ),
       ),
       GoRoute(path: Routes.stats, builder: (_, _) => const StatsPage()),
       GoRoute(path: Routes.goals, builder: (_, _) => const GoalsPage()),
       GoRoute(path: Routes.profile, builder: (_, _) => const ProfilePage()),
+      GoRoute(path: Routes.privacy, builder: (_, _) => const PrivacyPage()),
     ],
   );
   ref.onDispose(router.dispose);

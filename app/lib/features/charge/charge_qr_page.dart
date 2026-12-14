@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:finova_ai/core/config/app_config.dart';
+import 'package:finova_ai/core/network/api_exception.dart';
+import 'package:finova_ai/core/utils/formatters.dart';
 import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
@@ -26,59 +29,133 @@ class ChargeQrPage extends ConsumerStatefulWidget {
   ConsumerState<ChargeQrPage> createState() => _ChargeQrPageState();
 }
 
-class _ChargeQrPageState extends ConsumerState<ChargeQrPage> {
+class _ChargeQrPageState extends ConsumerState<ChargeQrPage>
+    with WidgetsBindingObserver {
   Charge? _charge;
   Object? _error;
   Timer? _poll;
-  Timer? _clock;
   bool _busy = false;
   bool _fetching = false;
+
+  /// Ya se navegó a la pantalla de éxito: se ignora cualquier respuesta.
+  bool _done = false;
+
+  /// Número de la última solicitud. Una respuesta vieja (por ejemplo, un
+  /// "pendiente" que salió antes de cancelar) no debe pisar a una nueva.
+  int _request = 0;
+
+  /// Ciclos de consulta desde la última respuesta del backend.
+  int _silentTicks = 0;
+  int _slowTicks = 0;
+
+  /// Con 6 ciclos de 2 s sin respuesta se avisa que no hay conexión.
+  static const _silentLimit = 6;
+
+  bool get _offline => _error != null || _silentTicks >= _silentLimit;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_fetch());
-    _poll = Timer.periodic(AppConfig.chargePollInterval, (_) => _fetch());
-    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
+    _startPolling();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
-    _clock?.cancel();
     super.dispose();
   }
 
-  Future<void> _fetch() async {
-    if (_fetching) return;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+        if (_done || _poll != null || !_shouldWatch) return;
+        // La solicitud que quedó abierta antes de dormir puede no terminar.
+        unawaited(_fetch(force: true));
+        _startPolling();
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _stopPolling();
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(AppConfig.chargePollInterval, (_) => _tick());
+  }
+
+  void _stopPolling() {
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  void _tick() {
+    if (_busy) return;
+    // Un cobro cerrado que todavía puede recibir dinero se consulta cada 10 s.
+    if (!(_charge?.isPending ?? true) && ++_slowTicks % 5 != 0) return;
+    _silentTicks++;
+    if (_silentTicks == _silentLimit) setState(() {});
+    unawaited(_fetch());
+  }
+
+  /// Se sigue consultando un cobro pendiente. También uno real cancelado o
+  /// vencido hasta 2 minutos después de que el QR deja de servir: Pey no
+  /// anula el QR y el cliente todavía puede pagarlo.
+  bool get _shouldWatch {
+    final charge = _charge;
+    if (charge == null || charge.isPending) return true;
+    if (charge.isSimulated || charge.status != ChargeStatus.cancelled) {
+      return false;
+    }
+    if (charge.isUnverified) return true;
+    final end = charge.expiresAt;
+    return end != null &&
+        DateTime.now().isBefore(end.add(const Duration(minutes: 2)));
+  }
+
+  Future<void> _fetch({bool force = false}) async {
+    if (_done || (_fetching && !force)) return;
+    final id = ++_request;
     _fetching = true;
     try {
       final charge = await ref
           .read(chargesRepositoryProvider)
-          .get(widget.chargeId);
-      if (!mounted) return;
-      setState(() {
-        _charge = charge;
-        _error = null;
-      });
-      _onStatus(charge);
+          .get(widget.chargeId, polling: _charge != null);
+      if (mounted && id == _request) _apply(charge);
     } on Exception catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (!mounted || id != _request) return;
+      setState(() => _error = e);
+      if (e is ApiException && e.statusCode == 404) _stopPolling();
     } finally {
-      _fetching = false;
+      if (id == _request) _fetching = false;
     }
   }
 
-  void _onStatus(Charge charge) {
-    if (charge.isPending) return;
-    _poll?.cancel();
-    _clock?.cancel();
-    refreshSalesData(ref);
+  void _apply(Charge charge) {
+    if (_done) return;
+    final before = _charge;
+    _silentTicks = 0;
+    setState(() {
+      _charge = charge;
+      _error = null;
+    });
+    final changed =
+        before?.status != charge.status ||
+        before?.receivedCents != charge.receivedCents;
+    if (changed && (before != null || !charge.isPending)) ref.refreshSales();
     if (charge.status == ChargeStatus.succeeded) {
+      _done = true;
+      _stopPolling();
       unawaited(HapticFeedback.mediumImpact());
-      context.pushReplacement(Routes.chargeSuccess(charge.id));
+      context.pushReplacement(Routes.chargeSuccess(charge.id), extra: charge);
+    } else if (!_shouldWatch) {
+      _stopPolling();
     }
   }
 
@@ -88,6 +165,7 @@ class _ChargeQrPageState extends ConsumerState<ChargeQrPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('¿Cancelar este cobro?'),
         content: Text(
           charge.isSimulated
@@ -108,7 +186,7 @@ class _ChargeQrPageState extends ConsumerState<ChargeQrPage> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted || _done) return;
     await _run(() => ref.read(chargesRepositoryProvider).cancel(charge.id));
   }
 
@@ -117,14 +195,19 @@ class _ChargeQrPageState extends ConsumerState<ChargeQrPage> {
   );
 
   Future<void> _run(Future<Charge> Function() action) async {
+    if (_busy) return;
+    // Descarta la consulta que esté en vuelo: salió antes de esta acción.
+    _request++;
+    _fetching = false;
     setState(() => _busy = true);
     try {
       final charge = await action();
-      if (!mounted) return;
-      setState(() => _charge = charge);
-      _onStatus(charge);
+      if (mounted) _apply(charge);
     } on Exception catch (e) {
-      if (mounted) showError(context, e);
+      if (!mounted) return;
+      showError(context, e);
+      // El estado pudo cambiar (por ejemplo, el cliente pagó justo antes).
+      unawaited(_fetch(force: true));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -135,9 +218,11 @@ class _ChargeQrPageState extends ConsumerState<ChargeQrPage> {
     final charge = _charge;
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          charge?.isSimulated ?? false ? 'Cobro simulado' : 'Cobro CoDi',
-        ),
+        title: Text(switch (charge?.isSimulated) {
+          true => 'Cobro simulado',
+          false => 'Cobro CoDi',
+          null => 'Cobro',
+        }),
         leading: IconButton(
           tooltip: 'Cerrar',
           icon: const Icon(Icons.close_rounded),
@@ -150,13 +235,25 @@ class _ChargeQrPageState extends ConsumerState<ChargeQrPage> {
         child: charge == null
             ? Center(
                 child: _error != null
-                    ? ErrorView(error: _error!, onRetry: _fetch)
-                    : const CircularProgressIndicator(),
+                    ? SingleChildScrollView(
+                        child: ErrorView(
+                          error: _error!,
+                          onRetry: () {
+                            setState(() => _error = null);
+                            unawaited(_fetch(force: true));
+                            _startPolling();
+                          },
+                        ),
+                      )
+                    : const CircularProgressIndicator(
+                        semanticsLabel: 'Cargando el cobro',
+                      ),
               )
             : _Content(
                 charge: charge,
                 busy: _busy,
-                offline: _error != null,
+                offline: _offline && _shouldWatch,
+                watching: _shouldWatch,
                 onCancel: _cancel,
                 onSimulate: _simulate,
               ),
@@ -170,6 +267,7 @@ class _Content extends StatelessWidget {
     required this.charge,
     required this.busy,
     required this.offline,
+    required this.watching,
     required this.onCancel,
     required this.onSimulate,
   });
@@ -177,15 +275,18 @@ class _Content extends StatelessWidget {
   final Charge charge;
   final bool busy;
   final bool offline;
+  final bool watching;
   final VoidCallback onCancel;
   final VoidCallback onSimulate;
 
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
-    final remaining = charge.expiresAt?.difference(DateTime.now());
     final pending = charge.isPending;
-    return ListView(
+    final next = pending
+        ? 'La venta se registra completa cuando llegue el resto.'
+        : 'Este QR ya no sirve: cobra lo que falta con un cobro nuevo.';
+    final content = ListView(
       padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.xxl),
       children: [
         if (charge.isSimulated) ...[
@@ -195,20 +296,36 @@ class _Content extends StatelessWidget {
           ),
           const SizedBox(height: Space.md),
         ],
+        if (charge.isPartial) ...[
+          NoticeBox(
+            charge.receivedCents > 0
+                ? 'Tu cliente pagó ${formatMxn(charge.receivedCents)} de '
+                      '${formatMxn(charge.amountCents)}. Faltan '
+                      '${formatMxn(charge.missingCents)}. $next'
+                : 'Llegó un pago menor al monto. $next',
+          ),
+          const SizedBox(height: Space.md),
+        ],
         FCard(
-          padding: const EdgeInsets.all(Space.xl),
           child: Column(
             children: [
-              _StatusPill(charge: charge, remaining: remaining),
+              _StatusPill(charge: charge),
               const SizedBox(height: Space.md),
               AmountText(charge.amountCents, style: context.text.displaySmall),
               const SizedBox(height: Space.xs),
-              Text(charge.displayConcept, style: context.text.bodySmall),
-              const SizedBox(height: Space.xl),
+              Text(
+                charge.displayConcept,
+                textAlign: TextAlign.center,
+                style: context.text.bodySmall,
+              ),
+              const SizedBox(height: Space.lg),
               AnimatedOpacity(
                 duration: Motion.base,
-                opacity: pending ? 1 : 0.25,
-                child: _QrBox(charge: charge),
+                opacity: pending ? 1 : 0.12,
+                child: ExcludeSemantics(
+                  excluding: !pending,
+                  child: ChargeQr(charge: charge),
+                ),
               ),
               const SizedBox(height: Space.md),
               Text(
@@ -220,66 +337,17 @@ class _Content extends StatelessWidget {
         ),
         const SizedBox(height: Space.md),
         if (pending)
-          FCard(
-            child: Column(
-              children: [
-                for (final (i, step)
-                    in (charge.isSimulated
-                            ? const [
-                                'QR de prueba: ningún banco puede pagarlo',
-                                'Toca “Simular pago del cliente”',
-                                'FINOVA confirma y registra la venta simulada',
-                              ]
-                            : const [
-                                'Tu cliente abre la app de su banco',
-                                'Escanea el código CoDi y confirma el pago',
-                                'FINOVA confirma y registra la venta',
-                              ])
-                        .indexed)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 24,
-                          height: 24,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: c.cardAlt,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${i + 1}',
-                            style: context.text.labelSmall,
-                          ),
-                        ),
-                        const SizedBox(width: Space.md),
-                        Expanded(
-                          child: Text(step, style: context.text.bodyMedium),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          )
-        else
+          _Steps(simulated: charge.isSimulated)
+        else if (!charge.isPartial)
           FCard(
             color: c.cardAlt,
             child: Text(
-              charge.reasonLabel ?? 'Este cobro ya no está pendiente.',
+              '${charge.reasonLabel ?? 'Este cobro ya no está pendiente.'}'
+              '${watching ? _latePaymentNote : ''}',
               style: context.text.bodyMedium,
               textAlign: TextAlign.center,
             ),
           ),
-        if (offline) ...[
-          const SizedBox(height: Space.sm),
-          Text(
-            'Sin conexión. Seguimos intentando…',
-            textAlign: TextAlign.center,
-            style: context.text.bodySmall?.copyWith(color: c.warning),
-          ),
-        ],
         const SizedBox(height: Space.lg),
         if (pending && charge.isSimulated) ...[
           FilledButton.icon(
@@ -290,6 +358,13 @@ class _Content extends StatelessWidget {
             ),
             icon: const Icon(Icons.science_outlined),
             label: const Text('Simular pago del cliente'),
+          ),
+          const SizedBox(height: Space.md),
+        ],
+        if (!pending) ...[
+          FilledButton(
+            onPressed: () => context.pushReplacement(Routes.newCharge),
+            child: const Text('Nuevo cobro'),
           ),
           const SizedBox(height: Space.md),
         ],
@@ -311,36 +386,142 @@ class _Content extends StatelessWidget {
           ],
           TextButton(
             onPressed: busy ? null : onCancel,
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             child: const Text('Cancelar cobro'),
           ),
-        ] else
-          FilledButton(
-            onPressed: () => context.pushReplacement(Routes.newCharge),
-            child: const Text('Nuevo cobro'),
+        ],
+      ],
+    );
+    return Column(
+      children: [
+        // Fijo arriba: dentro de la lista no se vería con la pantalla
+        // desplazada.
+        if (offline)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.md),
+            child: NoticeBox(
+              'Se perdió la conexión con FINOVA. Seguimos intentando. No '
+              'entregues la venta hasta ver “Pago recibido”.',
+              icon: Icons.wifi_off_rounded,
+              danger: true,
+            ),
           ),
+        Expanded(child: content),
       ],
     );
   }
 }
 
-class _StatusPill extends StatelessWidget {
-  const new({required this.charge, required this.remaining});
+const _latePaymentNote =
+    '\n\nSi tu cliente ya pagó, revisa tu banco antes de cobrarle otra vez. '
+    'Si el pago llega, lo verás aquí y en tu historial.';
+
+class _Steps extends StatelessWidget {
+  const new({required this.simulated});
+
+  final bool simulated;
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = simulated
+        ? const [
+            'QR de prueba: ningún banco puede pagarlo',
+            'Toca “Simular pago del cliente”',
+            'FINOVA confirma y registra la venta simulada',
+          ]
+        : const [
+            'Tu cliente abre la app de su banco',
+            'Escanea el código CoDi y confirma el pago',
+            'FINOVA confirma y registra la venta',
+          ];
+    return FCard(
+      child: Column(
+        children: [
+          for (final (i, step) in steps.indexed)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Container(
+                    width: 24,
+                    height: 24,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: context.finova.cardAlt,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('${i + 1}', style: context.text.labelSmall),
+                    ),
+                  ),
+                  const SizedBox(width: Space.md),
+                  Expanded(child: Text(step, style: context.text.bodyMedium)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Estado del cobro con cuenta regresiva. Tiene su propio reloj para no
+/// redibujar el QR cada segundo.
+class _StatusPill extends StatefulWidget {
+  const new({required this.charge});
 
   final Charge charge;
-  final Duration? remaining;
+
+  @override
+  State<_StatusPill> createState() => _StatusPillState();
+}
+
+class _StatusPillState extends State<_StatusPill> {
+  late final Timer _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (widget.charge.isPending) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _clock.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
-    if (!charge.isPending) {
-      return StatusChip(charge.status, reason: charge.statusReason);
+    final charge = widget.charge;
+    if (!charge.isPending || charge.isPartial) {
+      return Semantics(
+        liveRegion: true,
+        child: StatusChip(
+          charge.status,
+          reason: charge.isPartial ? 'partial_payment' : charge.statusReason,
+        ),
+      );
     }
-    final r = remaining;
-    final time = r == null || r.isNegative
-        ? ''
-        : ' · ${r.inMinutes}:${(r.inSeconds % 60).toString().padLeft(2, '0')}';
+    final r = charge.expiresAt?.difference(DateTime.now());
+    final (text, label) = switch (r) {
+      null => ('Esperando pago', 'Esperando pago'),
+      Duration(isNegative: true) => ('Revisando el pago', 'Revisando el pago'),
+      _ => (
+        'Esperando pago · ${r.inMinutes}:'
+            '${(r.inSeconds % 60).toString().padLeft(2, '0')}',
+        // Sin segundos: el lector de pantalla leería el cambio cada segundo.
+        'Esperando pago. El QR vence en ${r.inMinutes + 1} min',
+      ),
+    };
     return Semantics(
       liveRegion: true,
+      label: label,
+      excludeSemantics: true,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
@@ -355,15 +536,17 @@ class _StatusPill extends StatelessWidget {
               height: 10,
               child: CircularProgressIndicator(
                 strokeWidth: 1.6,
-                color: c.warning,
+                color: c.warningText,
               ),
             ),
             const SizedBox(width: Space.sm),
-            Text(
-              'Esperando pago$time',
-              style: context.text.labelSmall?.copyWith(
-                color: c.warning,
-                fontWeight: FontWeight.w700,
+            Flexible(
+              child: Text(
+                text,
+                style: context.text.labelMedium?.copyWith(
+                  color: c.warningText,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ],
@@ -373,63 +556,87 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-class _QrBox extends StatelessWidget {
-  const new({required this.charge});
+/// QR del cobro. Siempre oscuro sobre blanco, también en tema oscuro, y con
+/// margen blanco de 4 módulos o más: los lectores lo necesitan. Codifica el
+/// `qrString` del backend sin cambiarlo.
+class ChargeQr extends StatelessWidget {
+  const new({required this.charge, super.key});
 
   final Charge charge;
 
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
-    final qr = Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        // Fondo blanco siempre: los lectores de QR necesitan contraste.
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(Radii.lg),
-        border: Border.all(color: c.line),
-      ),
-      child: QrImageView(
-        data: charge.qrString,
-        size: 220,
-        backgroundColor: Colors.white,
-        semanticsLabel: charge.isSimulated
-            ? 'Código QR de simulación, no se puede pagar'
-            : 'Código QR CoDi para pagar',
-        eyeStyle: const QrEyeStyle(
-          eyeShape: QrEyeShape.square,
-          color: FinovaPalette.ink,
-        ),
-        dataModuleStyle: const QrDataModuleStyle(
-          dataModuleShape: QrDataModuleShape.square,
-          color: FinovaPalette.ink,
-        ),
-      ),
-    );
-    if (!charge.isSimulated) return qr;
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        qr,
-        Transform.rotate(
-          angle: -0.35,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(
-              color: c.warning,
-              borderRadius: BorderRadius.circular(Radii.sm),
-            ),
-            child: Text(
-              'SIMULACIÓN',
-              style: context.text.titleSmall?.copyWith(
-                color: Colors.white,
-                letterSpacing: 2,
-                fontWeight: FontWeight.w800,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = math.min(constraints.maxWidth, 340).toDouble();
+        final qr = Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(Radii.md),
+            border: Border.all(color: c.line),
+          ),
+          child: charge.qrString.isEmpty
+              ? const _QrError()
+              : QrImageView(
+                  data: charge.qrString,
+                  padding: EdgeInsets.all(size * 0.11),
+                  semanticsLabel: charge.isSimulated
+                      ? 'Código QR de simulación, no se puede pagar'
+                      : 'Código QR CoDi para pagar',
+                  errorStateBuilder: (_, _) => const _QrError(),
+                ),
+        );
+        if (!charge.isSimulated) return Center(child: qr);
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            qr,
+            ExcludeSemantics(
+              child: Transform.rotate(
+                angle: -0.35,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: FinovaPalette.amber,
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                  ),
+                  child: Text(
+                    'SIMULACIÓN',
+                    textScaler: TextScaler.noScaling,
+                    style: context.text.titleSmall?.copyWith(
+                      color: FinovaPalette.ink,
+                      letterSpacing: 2,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
+}
+
+class _QrError extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(Space.lg),
+      child: Text(
+        'No se pudo mostrar el QR. Cancela este cobro y haz uno nuevo.',
+        textAlign: TextAlign.center,
+        style: context.text.bodyMedium?.copyWith(color: FinovaPalette.ink),
+      ),
+    ),
+  );
 }

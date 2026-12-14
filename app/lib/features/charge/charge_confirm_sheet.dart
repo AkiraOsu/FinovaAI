@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:finova_ai/core/network/api_exception.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/common.dart';
 import 'package:finova_ai/router/app_router.dart';
@@ -13,8 +14,7 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// Devuelve `true` si el cobro se creó y la app ya navegó al QR.
 Future<bool> confirmAndCreateCharge(
-  BuildContext context,
-  WidgetRef ref, {
+  BuildContext context, {
   required int amountCents,
   required String concept,
   required String idempotencyKey,
@@ -33,33 +33,78 @@ Future<bool> confirmAndCreateCharge(
   );
   if (confirmed != true || !context.mounted) return false;
 
-  try {
-    final charge = await ref
-        .read(chargesRepositoryProvider)
-        .create(
-          amountCents: amountCents,
-          concept: concept,
-          idempotencyKey: idempotencyKey,
-          proposalId: proposalId,
-        );
-    refreshSalesData(ref);
-    if (!context.mounted) return true;
-    final route = Routes.chargeQr(charge.id);
-    if (replaceRoute) {
-      context.pushReplacement(route);
-    } else {
-      // Sin await: el flujo del QR puede terminar con context.go(home), que
-      // no completa este push. El cobro ya existe en este punto.
-      unawaited(context.push(route));
+  // La pantalla puede cerrarse mientras el servidor responde: después del
+  // await no se usa `ref`, que deja de ser válido.
+  final container = ProviderScope.containerOf(context, listen: false);
+  final repo = container.read(chargesRepositoryProvider);
+  while (true) {
+    try {
+      final charge = await repo.create(
+        amountCents: amountCents,
+        concept: concept,
+        idempotencyKey: idempotencyKey,
+        proposalId: proposalId,
+      );
+      refreshSalesData(container);
+      if (!context.mounted) return true;
+      final route = Routes.chargeQr(charge.id);
+      if (replaceRoute) {
+        context.pushReplacement(route);
+      } else {
+        // Sin await: el flujo del QR puede terminar con context.go(home), que
+        // no completa este push. El cobro ya existe en este punto.
+        unawaited(context.push(route));
+      }
+      return true;
+    } on Exception catch (e) {
+      if (!context.mounted) return false;
+      // Reintentar usa la misma llave: si el primer intento sí llegó, el
+      // backend devuelve ese cobro y no crea otro.
+      final retry = await showDialog<bool>(
+        context: context,
+        builder: (_) => _CreateErrorDialog(error: e),
+      );
+      if (retry != true || !context.mounted) return false;
     }
-    return true;
-  } on Exception catch (e) {
-    if (context.mounted) showError(context, e);
-    return false;
   }
 }
 
-class _ConfirmSheet extends ConsumerWidget {
+/// Qué pasó al crear el cobro y qué hacer. Es un diálogo porque el mensaje no
+/// debe desaparecer solo con un cliente enfrente.
+class _CreateErrorDialog extends StatelessWidget {
+  const new({required this.error});
+
+  final Exception error;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = error;
+    final canRetry = e is! ApiException || e.isTransient;
+    final lost = e is ApiException && e.isConnection;
+    return AlertDialog(
+      scrollable: true,
+      icon: Icon(Icons.error_outline_rounded, color: context.finova.dangerText),
+      title: const Text('No se generó el QR'),
+      content: Text(
+        '${errorMessage(e)}'
+        '${lost ? '\n\nPuedes reintentar: no se duplica el cobro.' : ''}',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cerrar'),
+        ),
+        if (canRetry)
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reintentar'),
+          ),
+      ],
+    );
+  }
+}
+
+class _ConfirmSheet extends ConsumerStatefulWidget {
   const new({
     required this.amountCents,
     required this.concept,
@@ -71,23 +116,58 @@ class _ConfirmSheet extends ConsumerWidget {
   final bool fromSmartFlow;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ConfirmSheet> createState() => _ConfirmSheetState();
+}
+
+class _ConfirmSheetState extends ConsumerState<_ConfirmSheet> {
+  @override
+  void initState() {
+    super.initState();
+    // El servidor pudo pasar de simulación a cobros reales con la app
+    // abierta. Aquí se decide si hay dinero de por medio: se pregunta ahora.
+    unawaited(
+      Future.microtask(() {
+        if (!mounted) return;
+        ref.invalidate(serverConfigProvider);
+        setState(() => _asked = true);
+      }),
+    );
+  }
+
+  /// Antes de preguntar, el dato guardado puede ser viejo.
+  bool _asked = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final amountCents = widget.amountCents;
+    final concept = widget.concept;
     final c = context.finova;
-    final config = ref.watch(serverConfigProvider).value;
-    final isSimulation = config?.isSimulation ?? true;
+    final async = ref.watch(serverConfigProvider);
+    final fresh = _asked && !async.isLoading && !async.hasError;
+    final config = fresh ? async.value : null;
+    final isSimulation = config?.isSimulation;
+    final failed = _asked && !async.isLoading && async.hasError;
     final minutes = ((config?.chargeExpirationSeconds ?? 0) / 60).round();
     final rows = <(String, String)>[
       ('Concepto', concept.isEmpty ? 'Cobro CoDi' : concept),
       (
         'Método',
-        isSimulation ? 'SIMULACIÓN (sin dinero real)' : 'CoDi vía Pey',
+        switch (isSimulation) {
+          true => 'SIMULACIÓN (sin dinero real)',
+          false => 'CoDi vía Pey',
+          null => failed ? 'Sin respuesta' : 'Consultando…',
+        },
       ),
-      ('Vigencia del QR', minutes > 0 ? '$minutes minutos' : 'Sin vencimiento'),
-      if (fromSmartFlow) ('Origen', 'Propuesta de FINOVA AI'),
+      if (config != null)
+        (
+          'Vigencia del QR',
+          minutes > 0 ? '$minutes minutos' : 'Sin vencimiento',
+        ),
+      if (widget.fromSmartFlow) ('Origen', 'Propuesta de FINOVA AI'),
     ];
 
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.lg),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -142,19 +222,31 @@ class _ConfirmSheet extends ConsumerWidget {
               style: context.text.bodySmall?.copyWith(color: c.muted),
             ),
             const SizedBox(height: Space.lg),
-            FilledButton.icon(
-              onPressed: () => Navigator.of(context).pop(true),
-              icon: const Icon(Icons.qr_code_2_rounded),
-              label: Text(
-                isSimulation
-                    ? 'Confirmar y generar QR (simulación)'
-                    : 'Confirmar y generar QR CoDi',
+            if (failed) ...[
+              NoticeBox(
+                errorMessage(async.error!),
+                danger: true,
+                actionLabel: 'Reintentar',
+                onAction: () => ref.invalidate(serverConfigProvider),
               ),
+              const SizedBox(height: Space.md),
+            ],
+            FilledButton.icon(
+              onPressed: config == null
+                  ? null
+                  : () => Navigator.of(context).pop(true),
+              icon: const Icon(Icons.qr_code_2_rounded),
+              label: Text(switch (isSimulation) {
+                true => 'Confirmar y generar QR (simulación)',
+                false => 'Confirmar y generar QR CoDi',
+                null => 'Confirmar y generar QR',
+              }),
             ),
             const SizedBox(height: Space.sm),
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Editar'),
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              child: Text(widget.fromSmartFlow ? 'Volver' : 'Editar'),
             ),
           ],
         ),

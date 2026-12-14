@@ -15,13 +15,17 @@ class ReceiptCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
-    final payment = charge.payments.isEmpty ? null : charge.payments.first;
     final rows = <(String, String, bool)>[
       ('Concepto', charge.displayConcept, false),
       ('Estado', charge.statusLabel, false),
       if (charge.reasonLabel != null) ('Detalle', charge.reasonLabel!, false),
       ('Referencia', charge.reference, false),
       ('Creado', formatDateTime(charge.createdAt), false),
+      if (charge.receivedCents > 0 &&
+          charge.receivedCents != charge.amountCents) ...[
+        ('Monto del cobro', formatMxn(charge.amountCents), false),
+        ('Dinero recibido', formatMxn(charge.receivedCents), false),
+      ],
       if (charge.paidAt != null)
         ('Pagado', formatDateTime(charge.paidAt!), false),
       (
@@ -30,10 +34,10 @@ class ReceiptCard extends StatelessWidget {
         false,
       ),
       ('ID de operación', charge.id, true),
-      if (payment != null)
+      for (final p in charge.payments)
         (
-          charge.isSimulated ? 'Transacción simulada' : 'Transacción Pey',
-          payment.providerTransactionId,
+          p.isSimulated ? 'Transacción simulada' : 'Transacción Pey',
+          p.providerTransactionId,
           true,
         ),
     ];
@@ -66,8 +70,7 @@ class ReceiptCard extends StatelessWidget {
                   ),
                   if (copyable)
                     IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Copiar',
+                      tooltip: 'Copiar $label',
                       iconSize: 16,
                       onPressed: () async {
                         await Clipboard.setData(ClipboardData(text: value));
@@ -93,7 +96,7 @@ class ReceiptCard extends StatelessWidget {
                     Icon(
                       Icons.info_outline_rounded,
                       size: 18,
-                      color: c.warning,
+                      color: c.warningText,
                     ),
                     const SizedBox(width: Space.sm),
                     Expanded(
@@ -117,5 +120,5 @@ String _flagLabel(String f) => switch (f) {
   'amount_mismatch' => 'monto distinto al cobro',
   'paid_after_cancel' => 'llegó después de cancelar',
   'extra_payment' => 'pago adicional al mismo QR',
-  _ => f,
+  _ => 'pago con aviso del banco',
 };

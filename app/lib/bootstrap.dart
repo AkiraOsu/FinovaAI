@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:developer';
 
 import 'package:finova_ai/app.dart';
+import 'package:finova_ai/core/config/app_config.dart';
+import 'package:finova_ai/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,5 +17,10 @@ Future<void> bootstrap() async {
     log(details.exceptionAsString(), stackTrace: details.stack);
   };
   await initializeDateFormatting('es_MX');
-  runApp(const ProviderScope(child: FinovaApp()));
+  final problem = AppConfig.problem;
+  if (problem != null) {
+    runApp(ConfigErrorApp(problem));
+    return;
+  }
+  runApp(const ProviderScope(retry: retryTransient, child: FinovaApp()));
 }

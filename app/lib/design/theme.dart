@@ -7,17 +7,24 @@ abstract final class AppTheme {
   static ThemeData get light => _build(Brightness.light, FinovaColors.light);
   static ThemeData get dark => _build(Brightness.dark, FinovaColors.dark);
 
+  /// Las pruebas lo apagan: Inter se descarga de internet.
+  @visibleForTesting
+  static bool useInter = true;
+
   /// Tipografía Inter. Escala: display 40/700, títulos 22/700, cuerpo 15/500.
   static TextTheme _text(Color fg, Color muted) {
-    final base = GoogleFonts.interTextTheme();
-    TextStyle s(double size, FontWeight w, {double ls = 0, Color? c}) =>
-        GoogleFonts.inter(
-          fontSize: size,
-          fontWeight: w,
-          letterSpacing: ls,
-          color: c ?? fg,
-          height: 1.2,
-        );
+    final base = useInter ? GoogleFonts.interTextTheme() : const TextTheme();
+    TextStyle s(double size, FontWeight w, {double ls = 0, Color? c}) {
+      final style = TextStyle(
+        fontSize: size,
+        fontWeight: w,
+        letterSpacing: ls,
+        color: c ?? fg,
+        height: 1.2,
+      );
+      return useInter ? GoogleFonts.inter(textStyle: style) : style;
+    }
+
     return base.copyWith(
       displayLarge: s(44, FontWeight.w800, ls: -1.6),
       displayMedium: s(36, FontWeight.w800, ls: -1.2),

@@ -17,7 +17,7 @@ class PulseSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pulse = ref.watch(pulseProvider);
     return switch (pulse) {
-      AsyncData(:final value) => Column(
+      AsyncValue(hasValue: true, :final value?) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SectionTitle(
@@ -56,7 +56,13 @@ class PulseSection extends ConsumerWidget {
           PulseCard(pulse: value),
         ],
       ),
-      AsyncError() => const SizedBox.shrink(),
+      // El inicio ya muestra su propio error; aquí se ofrece reintentar.
+      AsyncError(:final error) => FCard(
+        child: ErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(pulseProvider),
+        ),
+      ),
       _ => const LoadingBox(height: 160),
     };
   }
@@ -154,7 +160,7 @@ class GoalProgressCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
-    final color = goal.reached ? c.positive : c.text;
+    final color = goal.reached ? c.positiveText : c.text;
     return FCard(
       onTap: onTap,
       child: Column(
@@ -175,7 +181,6 @@ class GoalProgressCard extends StatelessWidget {
               if (onDelete != null)
                 IconButton(
                   tooltip: 'Quitar meta',
-                  visualDensity: VisualDensity.compact,
                   onPressed: onDelete,
                   icon: Icon(Icons.close_rounded, color: c.muted, size: 20),
                 ),
@@ -205,7 +210,7 @@ class GoalProgressCard extends StatelessWidget {
           if (goal.pendingCents > 0)
             Text(
               '${formatMxn(goal.pendingCents)} pendientes (aún no cuentan)',
-              style: context.text.bodySmall?.copyWith(color: c.warning),
+              style: context.text.bodySmall?.copyWith(color: c.warningText),
             ),
           if (goal.simulatedCount > 0)
             Text(
@@ -215,7 +220,7 @@ class GoalProgressCard extends StatelessWidget {
                 'pagos simulados',
                 prefix: 'Incluye ',
               ),
-              style: context.text.labelSmall?.copyWith(color: c.warning),
+              style: context.text.labelSmall?.copyWith(color: c.warningText),
             ),
           if (goal.recommendations.isNotEmpty) ...[
             const SizedBox(height: Space.sm),

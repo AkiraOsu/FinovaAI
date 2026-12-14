@@ -77,23 +77,51 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
     final id = ++_request;
     setState(() {
       _loading = true;
-      if (reset) _error = null;
+      _error = null;
     });
     try {
-      final page = await ref
-          .read(chargesRepositoryProvider)
-          .list(filter: _filter, before: reset ? null : _nextBefore);
+      final repo = ref.read(chargesRepositoryProvider);
+      final page = await repo.list(
+        filter: _filter,
+        before: reset ? null : _nextBefore,
+      );
       if (!mounted || id != _request) return;
       setState(() {
         if (reset) _items.clear();
         _items.addAll(page.items);
         _nextBefore = page.nextBefore;
       });
+      // Los pendientes ya vencidos solo cambian de estado al pedir su detalle.
+      final settled = await repo.settle(page.items, onlyOverdue: true);
+      if (!mounted || id != _request) return;
+      setState(() {
+        for (final c in settled) {
+          final i = _items.indexWhere((old) => old.id == c.id);
+          if (i >= 0) _items[i] = c;
+        }
+      });
     } on Exception catch (e) {
-      if (mounted && id == _request) setState(() => _error = e);
+      if (!mounted || id != _request) return;
+      setState(() {
+        _error = e;
+        // La lista anterior es de otro filtro: dejarla sería mostrar datos
+        // que no corresponden.
+        if (reset) _items.clear();
+      });
     } finally {
       if (mounted && id == _request) setState(() => _loading = false);
     }
+  }
+
+  void _toggleSearch() {
+    _debounce?.cancel();
+    final hadSearch = _search.text.isNotEmpty;
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) _search.clear();
+    });
+    // Cerrar la búsqueda la quita: un filtro que no se ve confunde.
+    if (!_searchOpen && hadSearch) unawaited(_load(reset: true));
   }
 
   void _onSearch(String _) {
@@ -107,6 +135,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.finova;
+    ref.listen(salesRevisionProvider, (_, _) => _load(reset: true));
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
@@ -133,11 +162,14 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Buscar',
+                          tooltip: _searchOpen ? 'Cerrar búsqueda' : 'Buscar',
                           style: IconButton.styleFrom(backgroundColor: c.card),
-                          onPressed: () =>
-                              setState(() => _searchOpen = !_searchOpen),
-                          icon: const Icon(Icons.search_rounded),
+                          onPressed: _toggleSearch,
+                          icon: Icon(
+                            _searchOpen
+                                ? Icons.close_rounded
+                                : Icons.search_rounded,
+                          ),
                         ),
                       ],
                     ),
@@ -243,6 +275,14 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
         itemCount: _items.length + 1,
         itemBuilder: (context, i) {
           if (i == _items.length) {
+            if (_error != null) {
+              return NoticeBox(
+                errorMessage(_error!),
+                danger: true,
+                actionLabel: 'Reintentar',
+                onAction: _load,
+              );
+            }
             return _loading
                 ? const Padding(
                     padding: EdgeInsets.all(Space.lg),

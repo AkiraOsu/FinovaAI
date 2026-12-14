@@ -3,6 +3,7 @@ import 'package:finova_ai/data/models.dart';
 import 'package:finova_ai/design/tokens.dart';
 import 'package:finova_ai/design/widgets/charts.dart';
 import 'package:finova_ai/design/widgets/common.dart';
+import 'package:finova_ai/router/app_router.dart';
 import 'package:finova_ai/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,7 +24,10 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   Widget build(BuildContext context) {
     final async = ref.watch(statsReportProvider(_range));
     return Scaffold(
-      appBar: AppBar(title: const Text('Estadísticas')),
+      appBar: AppBar(
+        leading: const BackOrHomeButton(),
+        title: const Text('Estadísticas'),
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           Space.page,
@@ -106,7 +110,7 @@ class _Report extends StatelessWidget {
                       child: Text(
                         '${change >= 0 ? '↑' : '↓'} ${change.abs()}%',
                         style: context.text.labelSmall?.copyWith(
-                          color: change >= 0 ? c.positive : c.danger,
+                          color: change >= 0 ? c.positiveText : c.dangerText,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -119,7 +123,8 @@ class _Report extends StatelessWidget {
                 style: context.text.displaySmall,
               ),
               Text(
-                '${report.totals.count} ventas · ticket prom. '
+                '${countLabel(report.totals.count, 'venta', 'ventas')} · '
+                'ticket prom. '
                 '${formatMxn(report.totals.averageTicketCents)}'
                 '${change != null ? ' · vs. periodo anterior' : ''}',
                 style: context.text.bodySmall,
@@ -132,7 +137,9 @@ class _Report extends StatelessWidget {
                     'pagos simulados',
                     prefix: 'Incluye ',
                   ),
-                  style: context.text.labelSmall?.copyWith(color: c.warning),
+                  style: context.text.labelSmall?.copyWith(
+                    color: c.warningText,
+                  ),
                 ),
               const SizedBox(height: Space.lg),
               LineSeriesChart(
