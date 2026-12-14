@@ -46,7 +46,8 @@ export async function buildApp(
     methods: ["GET", "POST", "PUT", "DELETE"],
     allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
   });
-  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+  // Cada QR abierto consulta 30 veces por minuto, y varias personas en el mismo Wi-Fi comparten IP.
+  await app.register(rateLimit, { max: 1200, timeWindow: "1 minute" });
 
   app.setErrorHandler((err: FastifyError | AppError | ZodError, req, reply) => {
     if (err instanceof AppError) {
