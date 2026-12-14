@@ -9,9 +9,14 @@ import { AppError } from "./lib/errors.js";
 import { authRoutes } from "./routes/auth.routes.js";
 import { chargesRoutes } from "./routes/charges.routes.js";
 import { insightsRoutes } from "./routes/insights.routes.js";
+import { webRoutes } from "./routes/web.routes.js";
 import { webhookRoutes } from "./routes/webhooks.routes.js";
 
-export async function buildApp(env: Env, db: Db, overrides: ContainerOverrides & { logger?: FastifyServerOptions["logger"] } = {}) {
+export async function buildApp(
+  env: Env,
+  db: Db,
+  overrides: ContainerOverrides & { logger?: FastifyServerOptions["logger"]; webRoot?: string } = {},
+) {
   const app = Fastify({
     logger: overrides.logger ?? {
       level: env.NODE_ENV === "production" ? "info" : "debug",
@@ -83,6 +88,7 @@ export async function buildApp(env: Env, db: Db, overrides: ContainerOverrides &
   await chargesRoutes(app, c);
   await insightsRoutes(app, c);
   await webhookRoutes(app, c);
+  await webRoutes(app, overrides.webRoot);
 
   return { app, container: c };
 }
