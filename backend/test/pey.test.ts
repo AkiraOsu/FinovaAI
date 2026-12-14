@@ -199,15 +199,17 @@ describe("integración Pey (contrato documentado)", () => {
     expect(audit.items[0].details).toMatchObject({ providerTransactionId: "TX-AUDIT", amountCents: 4200, previousStatus: "PENDING" });
   });
 
-  it("registra los webhooks rechazados sin guardar el cuerpo", async () => {
-    const forged = signed(paymentEvent("IDC-X", "TX-EVIL", 1), "msg_evil_1", new Webhook(`whsec_${Buffer.from("clave-falsa-0000000000").toString("base64")}`));
-    await t.app.inject({ method: "POST", url: "/v1/webhooks/pey", ...forged });
-    const rows = await t.db.query<{ action: string; entity_id: string; details: unknown }>(
-      "SELECT action, entity_id, details FROM audit_log WHERE entity_id = 'msg_evil_1'",
-    );
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.action).toBe("webhook.rejected");
-    expect(JSON.stringify(rows[0]!.details)).not.toContain("TX-EVIL");
+  it("una firma inválida no escribe en audit_log (no se puede llenar la base con POST sin firma)", async () => {
+    const before = await t.db.query<{ n: number }>("SELECT count(*)::int AS n FROM audit_log");
+    for (let i = 0; i < 5; i++) {
+      const forged = signed(paymentEvent("IDC-X", "TX-EVIL", 1), `msg_evil_${i}`, new Webhook(`whsec_${Buffer.from("clave-falsa-0000000000").toString("base64")}`));
+      const res = await t.app.inject({ method: "POST", url: "/v1/webhooks/pey", ...forged });
+      expect(res.statusCode).toBe(401);
+    }
+    const after = await t.db.query<{ n: number }>("SELECT count(*)::int AS n FROM audit_log");
+    expect(after[0]!.n).toBe(before[0]!.n);
+    const stored = await t.db.query("SELECT 1 FROM webhook_events WHERE event_id LIKE 'msg_evil_%'");
+    expect(stored).toHaveLength(0);
   });
 
   it("un QR pagado dos veces: el segundo pago queda marcado para revisión", async () => {

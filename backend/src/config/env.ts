@@ -22,6 +22,10 @@ const EnvSchema = z
       .int()
       .refine((n) => n === 0 || n >= 360, "Pey exige 0 o un mínimo de 360 segundos")
       .default(600),
+    // Barrido de cobros reales (ver ChargeSweeper). Intervalo 0 lo desactiva.
+    PEY_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(120),
+    PEY_SWEEP_LOOKBACK_HOURS: z.coerce.number().int().min(1).max(720).default(72),
+    PEY_SWEEP_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(15),
 
     ANTHROPIC_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
     ASSISTANT_MODEL: z.string().default("claude-opus-5-5"),

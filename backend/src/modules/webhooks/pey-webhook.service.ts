@@ -34,6 +34,7 @@ export class PeyWebhookService {
     /** "pey" para el webhook real, "simulated" para el que genera el modo SIMULACIÓN. */
     private readonly providerName: "pey" | "simulated",
     private readonly audit: AuditService,
+    private readonly log?: { warn(obj: object, msg: string): void },
   ) {
     this.verifier = new Webhook(secret);
   }
@@ -55,15 +56,11 @@ export class PeyWebhookService {
       event = this.verifier.verify(rawBody, h) as PeyQrPaymentEvent;
     } catch (err) {
       if (err instanceof WebhookVerificationError) {
-        // Se registra el intento sin guardar el cuerpo: puede venir de cualquiera.
-        await this.audit.record({
-          businessId: null,
-          actor: { type: "system", id: "webhook-verifier" },
-          action: "webhook.rejected",
-          entityType: "webhook",
-          entityId: h["webhook-id"].slice(0, 100) || null,
-          details: { provider: this.providerName, reason: err.message.slice(0, 200) },
-        });
+        // Solo al log: cualquiera puede enviar POST sin firma y escribir en la base llenaría el Postgres gratuito.
+        this.log?.warn(
+          { provider: this.providerName, webhookId: h["webhook-id"].slice(0, 100), reason: err.message.slice(0, 200) },
+          "Webhook rechazado por firma inválida",
+        );
         throw new AppError(401, "INVALID_SIGNATURE", "Firma de webhook inválida");
       }
       throw err;
@@ -105,9 +102,20 @@ export class PeyWebhookService {
     if (!event.codiQrId || !event.transactionId || typeof event.amount !== "number") {
       throw Errors.badRequest("Payload de webhook incompleto");
     }
-    const charge =
-      (await this.charges.findByProviderQrId(this.providerName, event.codiQrId)) ??
-      (event.metadata?.chargeId ? await this.charges.findById(event.metadata.chargeId) : null);
+    let charge = await this.charges.findByProviderQrId(this.providerName, event.codiQrId);
+    if (!charge && event.metadata?.chargeId) {
+      // Respaldo por metadata: solo si el cobro aún no tiene QR registrado. Con un QR registrado distinto,
+      // el evento es de otro QR y no puede pagar este cobro.
+      const byMeta = await this.charges.findById(String(event.metadata.chargeId));
+      if (byMeta && byMeta.provider_qr_id && byMeta.provider_qr_id !== event.codiQrId) {
+        this.log?.warn(
+          { chargeId: byMeta.id, eventQrId: String(event.codiQrId).slice(0, 60) },
+          "Evento ignorado: su codiQrId no corresponde al cobro de su metadata",
+        );
+      } else {
+        charge = byMeta;
+      }
+    }
     // QR creado fuera de FINOVA con la misma API key: se registra el evento pero no hay cobro que actualizar.
     if (!charge || charge.provider !== this.providerName) return { status: "ignored", detail: "QR desconocido" };
 

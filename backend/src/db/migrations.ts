@@ -138,6 +138,17 @@ CREATE TABLE sales_goals (
 );
 `,
   },
+  {
+    id: "003_charge_verification",
+    sql: `
+-- Momento en que empezó la última consulta a Pey que SÍ respondió. Un cobro real solo vence
+-- si esta marca es posterior a su vencimiento (o si pasó el tope de gracia sin poder verificar).
+ALTER TABLE charges ADD COLUMN last_verified_at timestamptz;
+
+-- Apoya al barrido de cobros reales abiertos o cancelados hace poco.
+CREATE INDEX charges_sweep_idx ON charges (status, updated_at) WHERE provider = 'pey';
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {
