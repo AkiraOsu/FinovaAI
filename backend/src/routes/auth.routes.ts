@@ -24,7 +24,7 @@ export async function authRoutes(app: FastifyInstance, c: Container) {
 
   app.post("/v1/auth/login", authLimit, async (req) => {
     const body = z.object({ email: Email, password: z.string().min(1).max(128) }).parse(req.body);
-    return c.auth.login(body.email, body.password);
+    return c.auth.login(body.email, body.password, req.ip);
   });
 
   app.post("/v1/auth/refresh", authLimit, async (req) => {

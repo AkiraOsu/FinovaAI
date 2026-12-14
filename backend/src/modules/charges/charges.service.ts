@@ -126,6 +126,8 @@ const RECONCILE_EVERY_MS = 5_000;
  */
 export const UNVERIFIED_EXPIRY_GRACE_SECONDS = 3600;
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export interface ChargeLogger {
   info(obj: object, msg: string): void;
   warn(obj: object, msg: string): void;
@@ -135,6 +137,14 @@ export type ReconcileResult =
   | { outcome: "skipped" }
   | { outcome: "verified"; recorded: number }
   | { outcome: "failed"; rateLimited: boolean };
+
+/** Repetir una solicitud devuelve su cobro; usar la misma llave para otro cobro es un error, no un reintento. */
+function assertSameRequest(charge: ChargeDto, input: CreateChargeInput): ChargeDto {
+  if (charge.amountCents !== input.amountCents || charge.concept !== input.concept.trim()) {
+    throw Errors.conflict("IDEMPOTENCY_KEY_REUSED", "Esta solicitud ya generó un cobro con otros datos. Inicia un cobro nuevo");
+  }
+  return charge;
+}
 
 export class ChargesService {
   constructor(
@@ -161,7 +171,7 @@ export class ChargesService {
     // Misma llave en vuelo: la segunda solicitud espera a la primera y recibe su cobro, sin crear otro QR.
     const flightKey = `${businessId}:${input.idempotencyKey}`;
     const inFlight = this.creating.get(flightKey);
-    if (inFlight) return { charge: (await inFlight).charge, replayed: true };
+    if (inFlight) return { charge: assertSameRequest((await inFlight).charge, input), replayed: true };
     const p = this.createOnce(businessId, input);
     this.creating.set(flightKey, p);
     try {
@@ -174,7 +184,7 @@ export class ChargesService {
   private async createOnce(businessId: string, input: CreateChargeInput) {
     if (input.idempotencyKey) {
       const existing = await this.findByIdempotencyKey(businessId, input.idempotencyKey);
-      if (existing) return { charge: toChargeDto(existing), replayed: true };
+      if (existing) return { charge: assertSameRequest(toChargeDto(existing), input), replayed: true };
     }
 
     const chargeId = randomUUID();
@@ -232,7 +242,7 @@ export class ChargesService {
     }
     // Otra solicitud con la misma llave ganó la carrera.
     const winner = await this.findByIdempotencyKey(businessId, input.idempotencyKey!);
-    return { charge: toChargeDto(winner!), replayed: true };
+    return { charge: assertSameRequest(toChargeDto(winner!), input), replayed: true };
   }
 
   /** Detalle de un cobro. Si sigue pendiente, concilia con el proveedor y aplica el vencimiento. */
@@ -412,6 +422,7 @@ export class ChargesService {
   }
 
   async findById(chargeId: string): Promise<ChargeRow | null> {
+    if (!UUID.test(chargeId)) return null;
     const [row] = await this.db.query<ChargeRow>("SELECT * FROM charges WHERE id = $1", [chargeId]);
     return row ?? null;
   }
@@ -461,7 +472,8 @@ export class ChargesService {
     if (charge.status !== "PENDING" || !charge.expires_at) return false;
     const rows = await this.db.query<{ id: string; status_reason: string }>(
       `UPDATE charges SET status = 'CANCELLED', updated_at = now(),
-         status_reason = CASE WHEN is_simulated OR provider <> 'pey' OR last_verified_at >= expires_at
+         status_reason = CASE WHEN status_reason = 'partial_payment' THEN status_reason
+                              WHEN is_simulated OR provider <> 'pey' OR last_verified_at >= expires_at
                               THEN 'expired' ELSE 'expired_unverified' END
        WHERE id = $1 AND status = 'PENDING' AND expires_at < now()
          AND (is_simulated OR provider <> 'pey' OR last_verified_at >= expires_at
@@ -495,7 +507,7 @@ export class ChargesService {
 
   /**
    * Cobros reales que el barrido debe preguntar a Pey: abiertos (PENDING) o cancelados/vencidos hace menos
-   * de `lookbackSeconds` sin ningún pago. Cada cobro espera entre consultas la cuarta parte de su edad,
+   * de `lookbackSeconds` sin el monto completo. Los pendientes van primero. Cada cobro espera entre consultas la cuarta parte de su edad,
    * entre 60 s y 1 h, y los menos consultados van primero (rotación).
    */
   async sweepCandidates(limit: number, lookbackSeconds: number): Promise<ChargeRow[]> {
@@ -504,17 +516,17 @@ export class ChargesService {
        WHERE c.provider = 'pey' AND NOT c.is_simulated AND c.provider_qr_id IS NOT NULL
          AND (c.status = 'PENDING'
               OR (c.status = 'CANCELLED' AND c.updated_at >= now() - make_interval(secs => $2::float8)
-                  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.charge_id = c.id)))
+                  AND (SELECT coalesce(sum(p.amount_cents), 0) FROM payments p WHERE p.charge_id = c.id) < c.amount_cents))
          AND (c.last_reconciled_at IS NULL OR c.last_reconciled_at <=
               now() - make_interval(secs => LEAST(GREATEST(extract(epoch FROM now() - c.created_at) / 4, 60), 3600)))
-       ORDER BY c.last_reconciled_at ASC NULLS FIRST, c.created_at ASC
+       ORDER BY (c.status = 'PENDING') DESC, c.last_reconciled_at ASC NULLS FIRST, c.created_at ASC
        LIMIT $1`,
       [limit, lookbackSeconds],
     );
   }
 
   private async load(businessId: string, chargeId: string): Promise<ChargeRow> {
-    if (!/^[0-9a-f-]{36}$/i.test(chargeId)) throw Errors.notFound("Cobro");
+    if (!UUID.test(chargeId)) throw Errors.notFound("Cobro");
     const [row] = await this.db.query<ChargeRow>("SELECT * FROM charges WHERE id = $1 AND business_id = $2", [
       chargeId,
       businessId,

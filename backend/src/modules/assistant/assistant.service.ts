@@ -73,6 +73,16 @@ export class AssistantService {
     return this.client;
   }
 
+  /** Sin base de datos no se puede contar, así que no se gasta en Claude y responde el asistente básico. */
+  private async takeQuota(businessId: string): Promise<boolean> {
+    try {
+      return await this.opts.quota!.take(businessId);
+    } catch (err) {
+      this.opts.log?.error({ err }, "Asistente: no se pudo revisar el tope diario");
+      return false;
+    }
+  }
+
   async ask(businessId: string, history: ChatTurn[], question: string): Promise<AssistantReply> {
     const hasData = await this.stats.hasAnyPayment(businessId);
 
@@ -86,7 +96,7 @@ export class AssistantService {
       return this.rules(businessId, question, hasData);
     }
 
-    if (this.opts.quota && !(await this.opts.quota.take(businessId))) {
+    if (this.opts.quota && !(await this.takeQuota(businessId))) {
       this.opts.log?.warn("Asistente: se alcanzó el tope diario de Claude, se usa el asistente básico");
       return this.rules(businessId, question, hasData);
     }

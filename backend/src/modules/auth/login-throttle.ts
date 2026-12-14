@@ -1,5 +1,5 @@
 /**
- * Freno por cuenta: aunque alguien cambie de IP, una cuenta acepta pocos intentos fallidos por ventana.
+ * Cuenta intentos fallidos por llave (correo, o correo e IP) y bloquea la llave al llegar al tope de la ventana.
  * Vive en memoria porque el servicio corre en una sola instancia; un reinicio lo pone en cero.
  */
 export class LoginThrottle {
@@ -11,26 +11,26 @@ export class LoginThrottle {
     private readonly now: () => number = Date.now,
   ) {}
 
-  isBlocked(email: string): boolean {
-    const f = this.failures.get(email);
+  isBlocked(key: string): boolean {
+    const f = this.failures.get(key);
     return !!f && f.resetAt > this.now() && f.count >= this.max;
   }
 
-  fail(email: string): void {
+  fail(key: string): void {
     const t = this.now();
-    const f = this.failures.get(email);
+    const f = this.failures.get(key);
     if (f && f.resetAt > t) {
       f.count += 1;
       return;
     }
     if (this.failures.size >= 10_000) {
-      for (const [key, value] of this.failures) if (value.resetAt <= t) this.failures.delete(key);
+      for (const [k, value] of this.failures) if (value.resetAt <= t) this.failures.delete(k);
       if (this.failures.size >= 10_000) this.failures.delete(this.failures.keys().next().value!);
     }
-    this.failures.set(email, { count: 1, resetAt: t + this.windowMs });
+    this.failures.set(key, { count: 1, resetAt: t + this.windowMs });
   }
 
-  clear(email: string): void {
-    this.failures.delete(email);
+  clear(key: string): void {
+    this.failures.delete(key);
   }
 }

@@ -9,6 +9,7 @@ export const TRUSTED_PROXIES = [
   "loopback",
   "linklocal",
   "uniquelocal",
+  "100.64.0.0/10", // Red interna de nube (RFC 6598); ningún cliente llega de Internet con estas direcciones.
   "173.245.48.0/20",
   "103.21.244.0/22",
   "103.22.200.0/22",

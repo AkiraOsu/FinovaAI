@@ -35,7 +35,10 @@ export class AuthService {
   constructor(
     private readonly db: Db,
     private readonly signer: TokenSigner,
-    private readonly throttle = new LoginThrottle(),
+    /** Por correo e IP: quien adivina contraseñas no deja fuera al dueño, que entra desde otra red. */
+    private readonly throttle = new LoginThrottle(20),
+    /** Por correo, desde cualquier IP: tope alto contra ataques repartidos en muchas redes. */
+    private readonly emailThrottle = new LoginThrottle(200),
   ) {}
 
   async register(input: { email: string; password: string; fullName: string }): Promise<Session> {
@@ -50,19 +53,21 @@ export class AuthService {
     return this.issueSession(user!);
   }
 
-  async login(emailRaw: string, password: string): Promise<Session> {
+  async login(emailRaw: string, password: string, ip = ""): Promise<Session> {
     const email = emailRaw.trim().toLowerCase();
     const [user] = await this.db.query<UserRow>("SELECT * FROM users WHERE email = $1", [email]);
     // Mismo mensaje para correo inexistente o contraseña incorrecta (no revela cuentas existentes).
-    if (this.throttle.isBlocked(email)) {
+    const source = `${email}|${ip}`;
+    if (this.throttle.isBlocked(source) || this.emailThrottle.isBlocked(email)) {
       throw Errors.tooMany("Demasiados intentos con este correo. Espera 15 minutos e intenta de nuevo");
     }
     const matches = await verifyPassword(password, user?.password_hash ?? (await DUMMY_HASH));
     if (!user || !matches) {
-      this.throttle.fail(email);
+      this.throttle.fail(source);
+      this.emailThrottle.fail(email);
       throw Errors.unauthorized("Correo o contraseña incorrectos");
     }
-    this.throttle.clear(email);
+    this.throttle.clear(source);
     return this.issueSession(user);
   }
 
