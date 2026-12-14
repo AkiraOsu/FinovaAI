@@ -10,11 +10,11 @@ Comerciante → monto → QR CoDi → cliente paga → FINOVA confirma → venta
 |---|---|
 | `backend/` | API REST en Node.js 22+ con Fastify, TypeScript y PostgreSQL |
 | `app/` | App Flutter para iOS y Android (Riverpod, GoRouter, Material 3) |
-| `docs/` | [Arquitectura](docs/ARCHITECTURE.md), [integración Pey](docs/PEY.md), [sistema de diseño](docs/DESIGN_SYSTEM.md) |
+| `docs/` | [Arquitectura](docs/ARCHITECTURE.md), [integración Pey](docs/PEY.md), [activar cobros reales](docs/ACTIVAR_PEY.md), [sistema de diseño](docs/DESIGN_SYSTEM.md), [entrega del hackatón](docs/entrega/lista-final.md) |
 
 ## Estado de los pagos
 
-El backend arranca en **modo SIMULACIÓN**. En ese modo ningún cobro mueve dinero, el QR no es un CoDi válido y la app muestra la franja "SIMULACIÓN" en cada pantalla. Para cobros reales con Pey sigue [docs/PEY.md](docs/PEY.md#para-activar-cobros-reales).
+El backend arranca en **modo SIMULACIÓN**. En ese modo ningún cobro mueve dinero, el QR no es un CoDi válido y la app muestra la franja "SIMULACIÓN" en cada pantalla. Para cobros reales con Pey sigue [docs/ACTIVAR_PEY.md](docs/ACTIVAR_PEY.md).
 
 ## Correr el backend
 
@@ -66,30 +66,29 @@ Un teléfono físico no ve `localhost`. Usa la IP de tu computadora en la red lo
 
 ### iPhone
 
-Compilar para iOS requiere macOS con Xcode. Corre `flutter pub get` en `app/`, abre `app/ios/Runner.xcworkspace`, elige el esquema `production` y tu equipo de firma, y ejecuta. GitHub Actions compila iOS sin firma en cada push para detectar errores.
+Compilar para iOS requiere macOS con Xcode. Corre `flutter pub get` en `app/`, abre `app/ios/Runner.xcworkspace`, elige el esquema `production` y tu equipo de firma, y ejecuta. GitHub Actions compila iOS sin firma en cada push a `main` y en cada pull request para detectar errores.
 
 ### Android
 
-GitHub Actions genera un APK de depuración del sabor `production` en cada push (pestaña Actions → artefacto `finova-android-debug`). Define el secreto `API_BASE_URL` del repositorio para que el APK apunte a tu backend.
+GitHub Actions genera un APK de depuración del sabor `production` en cada push a `main` y en cada pull request (pestaña Actions → artefacto `finova-android-debug`). Define el secreto `API_BASE_URL` del repositorio para que el APK apunte a tu backend.
 
 ## Desplegar el backend
 
-`render.yaml` crea en Render un servicio Docker desde `backend/Dockerfile`. Los secretos (`PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `DATABASE_URL`, `ANTHROPIC_API_KEY`) se capturan en el panel de Render y nunca se guardan en el repositorio. `JWT_SECRET` lo genera Render.
+`render.yaml` crea en Render un servicio Docker desde `backend/Dockerfile` y una base PostgreSQL gratuita (`finova-db`). Render llena `DATABASE_URL` y genera `JWT_SECRET`. Los secretos (`PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `ANTHROPIC_API_KEY`) se capturan en el panel de Render y nunca se guardan en el repositorio. La base gratuita vence [30 días después de crearla](https://render.com/docs/free).
 
-1. Crea una base PostgreSQL (por ejemplo en Supabase) y copia su cadena de conexión.
-2. En Render: New → Blueprint → este repositorio. Llena las variables marcadas `sync: false`.
-3. Registra el webhook de Pey en `https://<tu-servicio>.onrender.com/v1/webhooks/pey`.
-4. Haz un cobro de $0.01 y págalo desde tu propia cuenta bancaria.
+1. En Render: New → Blueprint → este repositorio. El servicio arranca en simulación, sin llaves de Pey.
+2. Para cobrar de verdad, sigue [docs/ACTIVAR_PEY.md](docs/ACTIVAR_PEY.md).
 
-Detalle en [docs/PEY.md](docs/PEY.md#para-activar-cobros-reales).
+`render.yaml` fija `PAYMENTS_MODE: simulation`. Al sincronizar el Blueprint, Render regresa a ese valor aunque lo hayas cambiado en el panel. Revisa `GET /v1/config` después de cada despliegue.
 
 ## Hackathon México
 
-Las reglas en hackatonmexico.com/reglas piden un cobro CoDi real con la API de Pey, funcionando en producción. Un pago simulado no cuenta. Entregables, con cierre el 15 de diciembre de 2026 a las 23:59 (CDMX):
+Las [reglas](https://hackatonmexico.com/reglas) piden un cobro CoDi generado con la API de Pey, funcionando en producción. Una integración simulada no cumple. Entregables, con cierre el 15 de diciembre de 2026 a las 23:59 (CDMX):
 
 - liga pública de la demo, con credenciales de prueba si pide inicio de sesión;
 - video de 3 minutos o menos con el cobro CoDi completo;
 - descripción de 500 palabras o menos e instrucciones de prueba de 1,000 palabras o menos;
+- declaración de componentes previos y de terceros;
 - lista de integrantes.
 
 ## Seguridad
