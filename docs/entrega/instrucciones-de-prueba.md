@@ -1,6 +1,6 @@
 # Cómo probar FINOVA AI
 
-> PENDIENTE: al 14 de diciembre el servidor está en simulación. Entrega este texto y borra este aviso cuando cobre de verdad.
+> PENDIENTE: el servidor cobra con CoDi real desde el 14 de diciembre, pero falta el primer cobro pagado. Entrega este texto y borra este aviso cuando cobre de verdad.
 
 Tiempo: 5 minutos. Para pagar necesitas la app de un banco que acepte CoDi.
 

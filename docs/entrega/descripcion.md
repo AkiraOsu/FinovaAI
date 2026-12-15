@@ -2,7 +2,7 @@
 
 **Cobra con CoDi, registra la venta y pregunta cómo va tu negocio.**
 
-> PENDIENTE: al 14 de diciembre el servidor está en simulación. Entrega este texto y borra este aviso solo después del primer cobro real pagado.
+> PENDIENTE: el servidor cobra con CoDi real desde el 14 de diciembre, pero falta el primer cobro pagado. Entrega este texto y borra este aviso solo después del primer cobro real pagado.
 
 ## El problema
 

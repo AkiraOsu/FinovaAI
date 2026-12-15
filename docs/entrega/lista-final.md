@@ -10,7 +10,7 @@ Una entrega incompleta, o con la demo o el video sin funcionar, cuenta como no e
 
 | Listo | Qué falta | Quién |
 |---|---|---|
-| [ ] | PENDIENTE: activar Pey con la cuenta de pruebas, según [ACTIVAR_PEY.md](../ACTIVAR_PEY.md) | Dueño |
+| [x] | Pey activo con la cuenta de pruebas desde el 14 de diciembre, según [ACTIVAR_PEY.md](../ACTIVAR_PEY.md) | Dueño |
 | [ ] | PENDIENTE: un cobro real de $0.01, pagado desde tu banco | Dueño |
 | [x] | Demo web publicada en <https://finova-backend-ze05.onrender.com> | Equipo técnico |
 | [ ] | PENDIENTE: crear la cuenta de prueba para el jurado en FINOVA, llenar los datos del negocio y dejar ahí el cobro real pagado | Dueño |

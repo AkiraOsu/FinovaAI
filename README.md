@@ -14,7 +14,9 @@ Comerciante → monto → QR CoDi → cliente paga → FINOVA confirma → venta
 
 ## Estado de los pagos
 
-El backend arranca en **modo SIMULACIÓN**. En ese modo ningún cobro mueve dinero, el QR no es un CoDi válido y la app muestra la franja "SIMULACIÓN" en cada pantalla. Para cobros reales con Pey sigue [docs/ACTIVAR_PEY.md](docs/ACTIVAR_PEY.md).
+El servidor publicado en <https://finova-backend-ze05.onrender.com> cobra con CoDi real a través de Pey desde el 14 de diciembre de 2026. Su `/v1/config` responde `"isSimulation":false`. Solo cobran las cuentas que aparecen en `REAL_CHARGES_EMAILS`. Los pasos para activarlo están en [docs/ACTIVAR_PEY.md](docs/ACTIVAR_PEY.md).
+
+Una copia local arranca en **modo SIMULACIÓN**. En ese modo ningún cobro mueve dinero, el QR no es un CoDi válido y la app muestra la franja "SIMULACIÓN" en cada pantalla.
 
 ## Correr el backend
 
